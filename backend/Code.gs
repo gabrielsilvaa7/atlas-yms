@@ -1,6 +1,19 @@
-/** Atlas YMS v0.2 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v0.3 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
+const TYPE_ROLES=['VIX','Origem','Outro'];
+function defaultTypes(){return [{name:'VIX',role:'VIX'},{name:'Origem',role:'Origem'}];}
+function typeKey(name){return name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
+function roleOf(db,name){const t=db.types.find(t=>t.name===name);return t?t.role:'';}
+function cleanType(name){return typeof name==='string'?name.trim().replace(/\s+/g,' '):'';}
+function validateTypeEvent(db,e,changes){
+  const name=cleanType(e.typeName);
+  must(Array.isArray(changes)&&changes.length===0&&Array.isArray(e.ids)&&e.ids.length===0&&Array.isArray(e.cargo)&&e.cargo.length===0&&txt(e.user,150)&&e.user.trim(),'Cadastro de tipo inválido.');
+  must(name.length>0&&name.length<=60&&TYPE_ROLES.includes(e.role),'Informe um nome de até 60 caracteres e um fluxo válido.');
+  must(db.types.length<500,'Limite de 500 tipos atingido.');
+  must(!db.types.some(t=>typeKey(t.name)===typeKey(name)),'Tipo de contêiner já cadastrado.');
+  return {time:'',action:'Cadastro de tipo',ids:[],detail:name+' · Fluxo: '+e.role,user:e.user.trim(),cargo:[],typeName:name,role:e.role};
+}
 const LOCS=['Porto','Pátio','Doca','Fábrica','Em trânsito','Devolvido'];
 function setup(){
   const ss=SpreadsheetApp.getActiveSpreadsheet();if(!ss)throw Error('Execute em um projeto vinculado à planilha.');
@@ -12,7 +25,7 @@ function setup(){
 }
 function rotateKey(){const key=Utilities.getUuid()+Utilities.getUuid();PropertiesService.getScriptProperties().setProperty('ATLAS_KEY',key);console.log('Nova chave Atlas: '+key);}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.2',message:'API disponível. Operações autenticadas via POST.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.3',message:'API disponível. Operações autenticadas via POST.'});}
 function doPost(e){
  let lock;try{
   const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>180000)throw Error('Solicitação muito grande.');
@@ -23,7 +36,7 @@ function doPost(e){
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
-  const event=validateOperation(state.db,q.event,q.changes);event.time=new Date().toISOString();
+  const event=q.event&&q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,q.changes):validateOperation(state.db,q.event,q.changes);event.time=new Date().toISOString();
   const ej=JSON.stringify(event),cj=JSON.stringify(q.changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
   const rev=state.revision+1;
   const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
@@ -33,27 +46,27 @@ function doPost(e){
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[=+\-@\t\r]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,demo:false,containers:[],events:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
-function apply(db,changes,event){for(const c of changes){const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
+function readState(s){const db={version:1,demo:false,containers:[],events:[],types:defaultTypes()};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}for(const c of changes){const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
 function txt(v,max=500){return typeof v==='string'&&v.length<=max;}
 function date(v){return txt(v,10)&&(!v||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v));}
 function cargo(v){return Array.isArray(v)&&v.length<=500&&v.every(i=>i&&Object.keys(i).length===4&&txt(i.code,100)&&i.code.trim()&&txt(i.desc,500)&&i.desc.trim()&&txt(i.um,30)&&i.um.trim()&&typeof i.qty==='number'&&Number.isFinite(i.qty)&&i.qty>0);}
 function slot(p){const m=/^([AB])-(\d{2})-([1-4])$/.exec(p);return !!m&&+m[2]>=1&&+m[2]<=(m[1]==='A'?40:39);}
-function validContainer(c){return c&&Object.keys(c).sort().join(',')==='cargo,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&['VIX','Origem'].includes(c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?['1','2','3','4','5','6'].includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||c.type==='Origem')&&(c.loc!=='Devolvido'||(c.type==='Origem'&&!c.cargo.length));}
-function placement(c){if(c.loc==='Doca'&&c.dock==='3')must(c.type==='Origem'&&c.cargo.length,'Doca 3: origem com carga.');if(c.loc==='Doca'&&c.dock==='4')must(c.type==='VIX'&&!c.cargo.length,'Doca 4: VIX vazio antes do transbordo.');}
+function validContainer(db,c){return c&&Object.keys(c).sort().join(',')==='cargo,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&!!roleOf(db,c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?['1','2','3','4','5','6'].includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||roleOf(db,c.type)==='Origem')&&(c.loc!=='Devolvido'||(roleOf(db,c.type)==='Origem'&&!c.cargo.length));}
+function placement(db,c){if(c.loc==='Doca'&&c.dock==='3')must(roleOf(db,c.type)==='Origem'&&c.cargo.length,'Doca 3: origem com carga.');if(c.loc==='Doca'&&c.dock==='4')must(roleOf(db,c.type)==='VIX'&&!c.cargo.length,'Doca 4: VIX vazio antes do transbordo.');}
 function validateOperation(db,e,changes){
  must(e&&Array.isArray(e.ids)&&e.ids.length>=1&&e.ids.length<=2&&new Set(e.ids).size===e.ids.length&&e.ids.every(x=>txt(x,100)&&x.trim())&&txt(e.detail,3000)&&txt(e.user,150)&&e.user.trim()&&cargo(e.cargo),'Evento inválido.');
- must(Array.isArray(changes)&&changes.length===e.ids.length&&changes.every(validContainer)&&new Set(changes.map(c=>c.id)).size===changes.length&&changes.every(c=>e.ids.includes(c.id)),'Contêineres inválidos.');
+ must(Array.isArray(changes)&&changes.length===e.ids.length&&changes.every(c=>validContainer(db,c))&&new Set(changes.map(c=>c.id)).size===changes.length&&changes.every(c=>e.ids.includes(c.id)),'Contêineres inválidos.');
  const old=id=>db.containers.find(c=>c.id===id);const next=id=>changes.find(c=>c.id===id);const a=old(e.ids[0]),b=next(e.ids[0]);
  const unchanged=(a,b,except)=>Object.keys(a).filter(k=>!except.includes(k)).every(k=>eq(a[k],b[k]));
  switch(e.action){
- case 'Cadastro':must(e.ids.length===1&&!a&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(b);break;
+ case 'Cadastro':must(e.ids.length===1&&!a&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(db,b);break;
  case 'Edição':must(e.ids.length===1&&a&&unchanged(a,b,['ref','portDue','demDue'])&&!e.cargo.length,'Edição inválida.');break;
- case 'Movimentação':must(e.ids.length===1&&a&&a.loc!=='Devolvido'&&unchanged(a,b,['loc','pos','dock'])&&!e.cargo.length&&!eq([a.loc,a.pos,a.dock],[b.loc,b.pos,b.dock]),'Movimentação inválida.');placement(b);break;
- case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);must(e.ids.length===2&&a&&c&&a.type==='Origem'&&c.type==='VIX'&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&a.cargo.length&&!c.cargo.length&&unchanged(a,b,['cargo'])&&unchanged(c,d,['cargo','ref'])&&!b.cargo.length&&eq(d.cargo,a.cargo)&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
- case 'Descarga':must(e.ids.length===1&&a&&a.cargo.length&&(a.loc==='Fábrica'||(a.loc==='Doca'&&['5','6'].includes(a.dock)))&&unchanged(a,b,['cargo','ref'])&&!b.cargo.length&&eq(e.cargo,a.cargo)&&(a.type==='VIX'?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
+ case 'Movimentação':must(e.ids.length===1&&a&&a.loc!=='Devolvido'&&unchanged(a,b,['loc','pos','dock'])&&!e.cargo.length&&!eq([a.loc,a.pos,a.dock],[b.loc,b.pos,b.dock]),'Movimentação inválida.');placement(db,b);break;
+ case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);must(e.ids.length===2&&a&&c&&roleOf(db,a.type)==='Origem'&&roleOf(db,c.type)==='VIX'&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&a.cargo.length&&!c.cargo.length&&unchanged(a,b,['cargo'])&&unchanged(c,d,['cargo','ref'])&&!b.cargo.length&&eq(d.cargo,a.cargo)&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
+ case 'Descarga':must(e.ids.length===1&&a&&a.cargo.length&&(a.loc==='Fábrica'||(a.loc==='Doca'&&['5','6'].includes(a.dock)))&&unchanged(a,b,['cargo','ref'])&&!b.cargo.length&&eq(e.cargo,a.cargo)&&(roleOf(db,a.type)==='VIX'?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
  default:throw Error('Operação não permitida.');
  }
  const occupied=new Set();const all=db.containers.filter(c=>!e.ids.includes(c.id)).concat(changes);for(const c of all){const p=c.loc==='Pátio'?'P'+c.pos:c.loc==='Doca'?'D'+c.dock:'';must(!p||!occupied.has(p),'Posição ou doca já ocupada.');if(p)occupied.add(p);}
