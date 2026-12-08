@@ -1,8 +1,11 @@
-# Atlas YMS — v0.6
+# Atlas YMS — v0.7
 
 YMS com base oficial Google Sheets e API Apps Script.
 
-## Atualização
+## Atualização v0.7
+A aba Pátio 3D é uma atualização exclusivamente de interface, compatível com a API v0.6. Recarregue o site. Modelo WebGL nativo, sem CDN, com 316 posições e 6 docas; cor por fluxo operacional, filtros, câmera e consulta. Os registros são lidos da base oficial ao abrir e a cada 60 segundos enquanto a aba está visível, além da atualização manual. O modelo é esquemático e não utiliza dimensões físicas homologadas. Não autoriza empilhamento ou içamento. Posições inferiores sem registro são sinalizadas sem inventar contêineres. O filtro de nível exclui docas, que não têm empilhamento. Navegadores sem WebGL devem usar o mapa de posições.
+
+## Atualização da API v0.6
 1. Substitua integralmente backend/Code.gs no Apps Script vinculado à planilha.
 2. Salve e execute a função setupAdmin uma única vez. Ela gera um usuário admin e senha temporária no Registro de execução. Não publique a senha.
 3. Edite a implantação Web existente e publique uma nova versão. Preserve a URL /exec e a planilha. Revise e desative outras implantações antigas que aceitem a chave compartilhada.
