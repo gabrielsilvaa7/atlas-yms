@@ -9,7 +9,7 @@ html{scroll-padding-top:92px}
 body{font-size:15px;min-width:0;line-height:1.45}
 button:disabled{cursor:not-allowed;opacity:.58}
 button,select,input,textarea{max-width:100%}
-#appSidebar{width:var(--sidebar-width);height:100vh;height:100dvh;inset:0 auto 0 0;padding:22px 14px max(16px,env(safe-area-inset-bottom));overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#58728d #10243b;z-index:30;gap:8px}
+#appSidebar{position:fixed;display:flex;flex-direction:column;width:var(--sidebar-width);height:100vh;height:100dvh;inset:0 auto 0 0;padding:22px 14px max(16px,env(safe-area-inset-bottom));overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#58728d #10243b;z-index:30;gap:8px}
 #appSidebar::-webkit-scrollbar{width:7px}#appSidebar::-webkit-scrollbar-thumb{background:#58728d;border-radius:8px}
 #appSidebar>*{flex-shrink:0}#appSidebar .sidebarhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #appSidebar .brand{font-size:26px}#appSidebar .subbrand{display:block;padding-bottom:16px}
