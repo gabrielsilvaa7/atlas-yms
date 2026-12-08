@@ -1,9 +1,20 @@
-# Atlas YMS — v0.5
+# Atlas YMS — v0.6
 
 YMS com base oficial Google Sheets e API Apps Script.
 
 ## Atualização
-Substitua backend/Code.gs no projeto Apps Script existente, salve e publique uma nova versão da mesma implantação. Preserve URL, chave e planilha. Recarregue o site (Ctrl+F5). Não execute setup novamente se a base já estiver inicializada.
+1. Substitua integralmente backend/Code.gs no Apps Script vinculado à planilha.
+2. Salve e execute a função setupAdmin uma única vez. Ela gera um usuário admin e senha temporária no Registro de execução. Não publique a senha.
+3. Edite a implantação Web existente e publique uma nova versão. Preserve a URL /exec e a planilha. Revise e desative outras implantações antigas que aceitem a chave compartilhada.
+4. Recarregue o site (Ctrl+F5). Entre com admin e altere a senha temporária. Cadastre os colaboradores em Usuários.
+5. Em caso de perda da senha inicial, o editor autorizado do Apps Script pode executar recoverAdmin, que redefine a senha do usuário admin e revoga a sessão.
+
+## Acesso
+- Administrador: operação e gerenciamento de usuários (criar, ativar, desativar, redefinir senha). Operador: operação, sem administração de usuários.
+- Senhas temporárias geradas no servidor, troca obrigatória no primeiro acesso. Senhas pessoais com 12–128 caracteres, PBKDF2-HMAC-SHA256 (600.000 iterações, sal individual). Credenciais armazenadas em Script Properties, não no GitHub nem na planilha.
+- Uma sessão ativa por usuário, válida por até 12 horas, mantida na aba em sessionStorage. Login posterior, redefinição, desativação ou logout confirmado revogam a sessão. Limite de tentativas.
+- Responsável das novas operações determinado pelo servidor, com login registrado no evento. Histórico anterior preservado.
+- A chave compartilhada não é mais aceita pela API v0.6. Restrinja acesso ao editor do Apps Script e à planilha.
 
 ## Operação
 - Visão geral: contêineres ativos por tipo cadastrado (exclui Saída e Devolvido), ocupação e alertas.
@@ -14,5 +25,4 @@ Substitua backend/Code.gs no projeto Apps Script existente, salve e publique uma
 - Histórico: MOVIMENTACOES permanece append-only. Leitura dos registros anteriores sem categoria atribui texto vazio sem reescrever o diário. API v0.5 exige esquema 2 nas gravações, impedindo clientes desatualizados.
 
 ## Segurança
-Chave compartilhada e responsável autodeclarado; não há autenticação individual nem integração SAP. Valide endereçamento físico, empilhamento e concorrência com a engenharia e TI. Não altere o diário manualmente. Homologue em base separada antes de operar.
-
+Autenticação individual implementada em Apps Script. Homologue em ambiente separado, incluindo tempo de resposta da derivação de senha, cotas, tentativas simultâneas e revogação. Não é uma auditoria independente de segurança. Integração SAP e validação física continuam pendentes. Não altere o diário manualmente. Não compartilhe credenciais nem acesso de edição ao Apps Script.
