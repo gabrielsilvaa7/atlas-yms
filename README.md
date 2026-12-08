@@ -1,8 +1,14 @@
-# Atlas YMS — v0.3
+# Atlas YMS — v0.4
 
 Sistema de gerenciamento de pátio. Interface web no GitHub Pages e base oficial compartilhada no Google Sheets, acessada por uma API Google Apps Script.
 
-## Atualizar a implantação existente
+## Atualização v0.4
+
+A versão v0.4 altera somente a interface. Se o Apps Script v0.3 já estiver implantado, não é necessário atualizá-lo. Recarregue o GitHub Pages (Ctrl+F5).
+
+A entrada de novos contêineres está centralizada em Mapa do Pátio. Use Registrar entrada ou clique em uma posição ou doca livre para preencher o destino automaticamente. O botão Movimentar contêiner existente preserva a opção de movimentação sem novo cadastro. Contêineres mantém consulta e edição de referência e prazos. As seis docas são exibidas independentemente dos filtros de posições. O mapa permite filtrar bloco, nível, tipo cadastrado e ocupação; Buscar todas as posições livres abrange os 316 endereços. Os filtros de tipo se aplicam aos registros ocupados e não ocultam posições livres, salvo quando selecionado Ocupadas. O histórico mantém o evento Cadastro e passa a indicar Entrada no detalhe, sem mudança de esquema. Posição livre é disponibilidade lógica, não física.
+
+## Atualizar a implantação existente (se ainda não estiver na v0.3)
 
 1. Na planilha Atlas YMS - Base, acesse Extensões > Apps Script. Substitua integralmente o Code.gs pelo arquivo backend/Code.gs deste repositório e salve.
 2. Implantar > Gerenciar implantações > editar a implantação existente > Nova versão > Implantar. Mantenha a URL /exec existente. A chave ATLAS_KEY e a aba MOVIMENTACOES são preservadas; não é necessário executar setup novamente em uma base já configurada.
