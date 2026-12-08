@@ -1,6 +1,9 @@
-# Atlas YMS — v0.9
+# Atlas YMS — v0.10
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v0.10
+Em Mapa do Pátio > Docas em operação, clique em uma doca livre, escolha o contêiner já armazenado no pátio e confirme. A movimentação preserva todos os dados e libera a posição anterior. Docas 3 e 4 mantêm as regras operacionais. Docas ocupadas abrem os detalhes. Não é necessário atualizar o Apps Script se a versão v0.9 já estiver implantada.
 
 ## Atualização v0.9
 Substitua o backend/Code.gs e publique nova versão na implantação Web existente; não execute setupAdmin novamente. Interface: rolagem independente do conteúdo lateral, feedback de carregamento ligado às requisições, botão de atualizar a aba e atualização ao navegar. Sem exibição da revisão. Autenticação: cinco erros consecutivos bloqueiam por 15 minutos, revogam a sessão e impedem novos logins. Login correto antes do limite zera o contador. Administradores podem desbloquear usuários sem alterar senhas; em caso de bloqueio da conta inicial, execute unlockAdmin no editor do Apps Script. O limite de requisições global continua aplicável. Teste a implantação real.
