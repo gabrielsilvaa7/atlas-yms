@@ -1,4 +1,4 @@
-/** Atlas YMS v0.6 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v0.9 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,11 +30,11 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.6',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.9',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador'];
-const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000;
+const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000, LOGIN_MAX=5, LOCK_MS=15*60*1000;
 const SHA_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
 const SHA_IV=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
 function rotr(x,n){return (x>>>n)|(x<<(32-n));}
@@ -66,23 +66,33 @@ function validLogin(s){return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(s);}
 function readUser(login){const raw=authProps().getProperty(USER_PREFIX+login);return raw?JSON.parse(raw):null;}
 function saveUser(u){authProps().setProperty(USER_PREFIX+u.login,JSON.stringify(u));}
 function allUsers(){const p=authProps().getProperties();return Object.keys(p).filter(k=>k.startsWith(USER_PREFIX)).map(k=>JSON.parse(p[k]));}
-function publicUser(u){return {login:u.login,name:u.name,role:u.role,active:u.active,mustChange:!!u.mustChange};}
+function publicUser(u){return {login:u.login,name:u.name,role:u.role,active:u.active,mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
 function setPassword(u,password,temporary){u.salt=randomHex().slice(0,32);u.rounds=KDF_ROUNDS;u.hash=pbkdf2(password,u.salt,u.rounds);u.mustChange=temporary;u.sessionHash='';u.expires=0;u.failures=0;u.blockUntil=0;}
 function temporaryPassword(){return randomHex().slice(0,24);}
 function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.expires=Date.now()+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
-function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login);return u&&u.active&&u.expires>Date.now()&&equalKey(digest(secret),u.sessionHash||'')?u:null;}
+function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login);return u&&u.active&&!(u.blockUntil>Date.now())&&u.expires>Date.now()&&equalKey(digest(secret),u.sessionHash||'')?u:null;}
 function badAuth(){return {ok:false,code:'AUTH',message:'Sessão inválida ou expirada. Entre novamente.'};}
 function adminRequired(u){return u.role==='Administrador'&&!u.mustChange;}
 function passwordValid(p){return typeof p==='string'&&p.length>=12&&p.length<=128&&p.trim().length>=12;}
 function verifyPassword(u,password){return typeof password==='string'&&password.length<=128&&equalKey(pbkdf2(password,u.salt,u.rounds),u.hash);}
 function authThrottle(){const p=authProps(),now=Date.now(),raw=p.getProperty('ATLAS_LOGIN_RATE'),r=raw?JSON.parse(raw):{start:0,count:0};if(now-r.start>=60000){r.start=now;r.count=0;}if(r.count>=60)return false;r.count++;p.setProperty('ATLAS_LOGIN_RATE',JSON.stringify(r));return true;}
+function blockedResult(u){
+ const minutes=Math.max(1,Math.ceil((u.blockUntil-Date.now())/60000));
+ return {ok:false,code:'LOCKED',retryAfter:minutes*60,message:'Conta bloqueada por cinco tentativas incorretas. Tente novamente em '+minutes+' min ou solicite o desbloqueio ao administrador.'};
+}
+function failedPassword(u,code){
+ u.failures=(Number(u.failures)||0)+1;
+ if(u.failures>=LOGIN_MAX){u.blockUntil=Date.now()+LOCK_MS;u.failures=0;u.sessionHash='';u.expires=0;saveUser(u);return blockedResult(u);}
+ saveUser(u);return {ok:false,code,message:code==='PASSWORD'?'Senha atual incorreta.':'Usuário ou senha inválidos.'};
+}
 function handleLogin(q){
- const login=userLogin(q.login),password=q.password,now=Date.now();
+ const login=userLogin(q.login),password=q.password;
  if(!validLogin(login)||typeof password!=='string'||!password||password.length>128)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
  if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente em um minuto.'};
  const u=readUser(login);
- if(!u||!u.active||u.blockUntil>now)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos, ou acesso temporariamente bloqueado.'};
- if(!verifyPassword(u,password)){u.failures=(u.failures||0)+1;if(u.failures>=5){u.blockUntil=now+15*60000;u.failures=0;}saveUser(u);return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};}
+ if(!u||!u.active)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
+ if(u.blockUntil>Date.now())return blockedResult(u);
+ if(!verifyPassword(u,password))return failedPassword(u,'LOGIN');
  u.failures=0;u.blockUntil=0;return issueSession(u);
 }
 function setupAdmin(){
@@ -92,6 +102,9 @@ function setupAdmin(){
   const password=temporaryPassword(),u={login:'admin',name:'Administrador',role:'Administrador',active:true};setPassword(u,password,true);saveUser(u);console.log('Usuário inicial: admin');console.log('Senha temporária: '+password);console.log('Troque a senha no primeiro acesso.');
  }finally{lock.releaseLock();}
 }
+function unlockAdmin(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{const u=readUser('admin');if(!u||u.role!=='Administrador')throw Error('Administrador inicial não encontrado.');u.failures=0;u.blockUntil=0;saveUser(u);console.log('Bloqueio de tentativas do admin removido. Senha preservada.');}finally{lock.releaseLock();}
+}
 function recoverAdmin(){
  const lock=LockService.getScriptLock();lock.waitLock(30000);try{const u=readUser('admin');if(!u||u.role!=='Administrador')throw Error('Administrador inicial não encontrado.');const password=temporaryPassword();u.active=true;setPassword(u,password,true);saveUser(u);console.log('Usuário: admin');console.log('Nova senha temporária: '+password);}finally{lock.releaseLock();}
 }
@@ -99,8 +112,9 @@ function authAction(q,u){
  if(q.action==='logout'){u.sessionHash='';u.expires=0;saveUser(u);return {ok:true};}
  if(q.action==='changePassword'){
   if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente.'};
-  if(u.blockUntil>Date.now())return {ok:false,code:'RATE',message:'Acesso temporariamente bloqueado.'};
-  if(!verifyPassword(u,q.currentPassword)){u.failures=(u.failures||0)+1;if(u.failures>=5){u.blockUntil=Date.now()+15*60000;u.failures=0;u.sessionHash='';u.expires=0;}saveUser(u);return {ok:false,code:'PASSWORD',message:'Senha atual incorreta.'};}
+  if(u.blockUntil>Date.now())return blockedResult(u);
+  if(!verifyPassword(u,q.currentPassword))return failedPassword(u,'PASSWORD');
+  u.failures=0;u.blockUntil=0;saveUser(u);
   if(!passwordValid(q.newPassword)||q.newPassword===q.currentPassword)return {ok:false,code:'PASSWORD',message:'Use uma senha nova de 12 a 128 caracteres.'};
   setPassword(u,q.newPassword,false);return issueSession(u);
  }
@@ -114,9 +128,10 @@ function authAction(q,u){
   if(allUsers().length>=200)return {ok:false,code:'USER',message:'Limite de 200 usuários atingido.'};
   const password=temporaryPassword(),v={login,name,role:q.role,active:true};setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};
  }
- if(q.action==='resetUser'||q.action==='setUserActive'){
+ if(q.action==='resetUser'||q.action==='setUserActive'||q.action==='unlockUser'){
   const login=userLogin(q.login),v=validLogin(login)?readUser(login):null;
   if(!v||v.login===u.login)return {ok:false,code:'USER',message:'Use Minha conta para alterar sua senha. Não desative sua própria conta.'};
+  if(q.action==='unlockUser'){v.failures=0;v.blockUntil=0;saveUser(v);return {ok:true,user:publicUser(v)};}
   if(q.action==='resetUser'){const password=temporaryPassword();setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};}
   if(typeof q.active!=='boolean')return {ok:false,code:'USER',message:'Status inválido.'};
   v.active=q.active;v.sessionHash='';v.expires=0;v.failures=0;v.blockUntil=0;saveUser(v);return {ok:true,user:publicUser(v)};
@@ -128,7 +143,7 @@ function doPost(e){
  let lock;try{
   const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>180000)throw Error('Solicitação muito grande.');
   const q=JSON.parse(raw);const p=authProps();
-  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','read','commit'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
+  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser','read','commit'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
   lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
   if(q.action==='login')return reply(handleLogin(q));
   const u=getSession(q.session);if(!u)return reply(badAuth());
