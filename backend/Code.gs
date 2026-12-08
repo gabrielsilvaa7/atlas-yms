@@ -1,4 +1,4 @@
-/** Atlas YMS v0.5 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v0.6 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -26,29 +26,125 @@ function setup(){
   const p=PropertiesService.getScriptProperties();p.setProperty('ATLAS_SHEET_ID',ss.getId());
   let s=ss.getSheetByName(TAB);if(!s){s=ss.insertSheet(TAB);s.getRange(1,1,1,HEAD.length).setValues([HEAD]);s.setFrozenRows(1);s.getRange(1,1,1,HEAD.length).setBackground('#17324d').setFontColor('#ffffff').setFontWeight('bold');s.setColumnWidths(2,5,180);s.setColumnWidths(7,2,280);}
   if(JSON.stringify(s.getRange(1,1,1,HEAD.length).getValues()[0])!==JSON.stringify(HEAD))throw Error('Cabeçalho incompatível. Use uma planilha exclusiva.');
-  let key=p.getProperty('ATLAS_KEY');if(!key){key=Utilities.getUuid()+Utilities.getUuid();p.setProperty('ATLAS_KEY',key);}
-  console.log('Chave Atlas (guarde em segurança): '+key);console.log('Planilha configurada: '+ss.getName());
+  console.log('Planilha configurada: '+ss.getName());console.log('Execute setupAdmin para criar o primeiro administrador.');
 }
-function rotateKey(){const key=Utilities.getUuid()+Utilities.getUuid();PropertiesService.getScriptProperties().setProperty('ATLAS_KEY',key);console.log('Nova chave Atlas: '+key);}
+function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.5',message:'API disponível. Operações autenticadas via POST.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.6',message:'API disponível. Login individual obrigatório.'});}
+
+/* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
+const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador'];
+const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000;
+const SHA_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+const SHA_IV=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+function rotr(x,n){return (x>>>n)|(x<<(32-n));}
+function shaBlock(state,words){
+ for(let i=16;i<64;i++){const x=words[i-15],y=words[i-2];words[i]=(words[i-16]+(rotr(x,7)^rotr(x,18)^(x>>>3))+words[i-7]+(rotr(y,17)^rotr(y,19)^(y>>>10)))>>>0;}
+ let a=state[0],b=state[1],c=state[2],d=state[3],e=state[4],f=state[5],g=state[6],h=state[7];
+ for(let i=0;i<64;i++){const t1=(h+(rotr(e,6)^rotr(e,11)^rotr(e,25))+((e&f)^(~e&g))+SHA_K[i]+words[i])|0,t2=((rotr(a,2)^rotr(a,13)^rotr(a,22))+((a&b)^(a&c)^(b&c)))|0;h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;}
+ state[0]=(state[0]+a)>>>0;state[1]=(state[1]+b)>>>0;state[2]=(state[2]+c)>>>0;state[3]=(state[3]+d)>>>0;state[4]=(state[4]+e)>>>0;state[5]=(state[5]+f)>>>0;state[6]=(state[6]+g)>>>0;state[7]=(state[7]+h)>>>0;
+}
+function utf8(s){const x=encodeURIComponent(s),out=[];for(let i=0;i<x.length;i++){if(x[i]==='%'){out.push(parseInt(x.slice(i+1,i+3),16));i+=2;}else out.push(x.charCodeAt(i));}return out;}
+function wordBytes(words){const a=[];for(const w of words)a.push(w>>>24,(w>>>16)&255,(w>>>8)&255,w&255);return a;}
+function shaFinish(initial,bytes,prefix=0){const a=bytes.slice();a.push(128);while(a.length%64!==56)a.push(0);const bits=(prefix+bytes.length)*8;for(let i=7;i>=0;i--)a.push(Math.floor(bits/Math.pow(256,i))&255);const state=new Uint32Array(initial),w=new Uint32Array(64);for(let p=0;p<a.length;p+=64){for(let j=0;j<16;j++){const i=p+j*4;w[j]=(a[i]<<24)|(a[i+1]<<16)|(a[i+2]<<8)|a[i+3];}shaBlock(state,w);}return state;}
+function hexWords(w){return Array.from(w,x=>x.toString(16).padStart(8,'0')).join('');}
+function digest(s){return hexWords(shaFinish(SHA_IV,utf8(s)));}
+function pbkdf2(password,salt,rounds){
+ let key=utf8(password);if(key.length>64)key=wordBytes(shaFinish(SHA_IV,key));
+ const iw=new Uint32Array(64),ow=new Uint32Array(64),inner=new Uint32Array(SHA_IV),outer=new Uint32Array(SHA_IV);
+ for(let i=0;i<64;i++){const k=key[i]||0,shift=24-(i%4)*8;iw[i>>>2]|=(k^0x36)<<shift;ow[i>>>2]|=(k^0x5c)<<shift;}
+ shaBlock(inner,iw);shaBlock(outer,ow);
+ let u=shaFinish(outer,wordBytes(shaFinish(inner,utf8(salt).concat([0,0,0,1]),64)),64);
+ const out=new Uint32Array(u),w=new Uint32Array(64),state=new Uint32Array(8);
+ for(let r=1;r<rounds;r++){w.fill(0,0,16);w.set(u,0);w[8]=0x80000000;w[15]=768;state.set(inner);shaBlock(state,w);w.fill(0,0,16);w.set(state,0);w[8]=0x80000000;w[15]=768;u.set(outer);shaBlock(u,w);for(let i=0;i<8;i++)out[i]^=u[i];}
+ return hexWords(out);
+}
+function authProps(){return PropertiesService.getScriptProperties();}
+function randomHex(){return (Utilities.getUuid()+Utilities.getUuid()).replace(/-/g,'').toLowerCase();}
+function userLogin(s){return typeof s==='string'?s.trim().toLowerCase():'';}
+function validLogin(s){return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(s);}
+function readUser(login){const raw=authProps().getProperty(USER_PREFIX+login);return raw?JSON.parse(raw):null;}
+function saveUser(u){authProps().setProperty(USER_PREFIX+u.login,JSON.stringify(u));}
+function allUsers(){const p=authProps().getProperties();return Object.keys(p).filter(k=>k.startsWith(USER_PREFIX)).map(k=>JSON.parse(p[k]));}
+function publicUser(u){return {login:u.login,name:u.name,role:u.role,active:u.active,mustChange:!!u.mustChange};}
+function setPassword(u,password,temporary){u.salt=randomHex().slice(0,32);u.rounds=KDF_ROUNDS;u.hash=pbkdf2(password,u.salt,u.rounds);u.mustChange=temporary;u.sessionHash='';u.expires=0;u.failures=0;u.blockUntil=0;}
+function temporaryPassword(){return randomHex().slice(0,24);}
+function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.expires=Date.now()+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
+function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login);return u&&u.active&&u.expires>Date.now()&&equalKey(digest(secret),u.sessionHash||'')?u:null;}
+function badAuth(){return {ok:false,code:'AUTH',message:'Sessão inválida ou expirada. Entre novamente.'};}
+function adminRequired(u){return u.role==='Administrador'&&!u.mustChange;}
+function passwordValid(p){return typeof p==='string'&&p.length>=12&&p.length<=128&&p.trim().length>=12;}
+function verifyPassword(u,password){return typeof password==='string'&&password.length<=128&&equalKey(pbkdf2(password,u.salt,u.rounds),u.hash);}
+function authThrottle(){const p=authProps(),now=Date.now(),raw=p.getProperty('ATLAS_LOGIN_RATE'),r=raw?JSON.parse(raw):{start:0,count:0};if(now-r.start>=60000){r.start=now;r.count=0;}if(r.count>=60)return false;r.count++;p.setProperty('ATLAS_LOGIN_RATE',JSON.stringify(r));return true;}
+function handleLogin(q){
+ const login=userLogin(q.login),password=q.password,now=Date.now();
+ if(!validLogin(login)||typeof password!=='string'||!password||password.length>128)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
+ if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente em um minuto.'};
+ const u=readUser(login);
+ if(!u||!u.active||u.blockUntil>now)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos, ou acesso temporariamente bloqueado.'};
+ if(!verifyPassword(u,password)){u.failures=(u.failures||0)+1;if(u.failures>=5){u.blockUntil=now+15*60000;u.failures=0;}saveUser(u);return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};}
+ u.failures=0;u.blockUntil=0;return issueSession(u);
+}
+function setupAdmin(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{
+  const p=authProps();if(!p.getProperty('ATLAS_SHEET_ID'))throw Error('Execute setup primeiro.');
+  if(allUsers().length){console.log('Usuários já cadastrados. Nenhuma senha alterada.');return;}
+  const password=temporaryPassword(),u={login:'admin',name:'Administrador',role:'Administrador',active:true};setPassword(u,password,true);saveUser(u);console.log('Usuário inicial: admin');console.log('Senha temporária: '+password);console.log('Troque a senha no primeiro acesso.');
+ }finally{lock.releaseLock();}
+}
+function recoverAdmin(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{const u=readUser('admin');if(!u||u.role!=='Administrador')throw Error('Administrador inicial não encontrado.');const password=temporaryPassword();u.active=true;setPassword(u,password,true);saveUser(u);console.log('Usuário: admin');console.log('Nova senha temporária: '+password);}finally{lock.releaseLock();}
+}
+function authAction(q,u){
+ if(q.action==='logout'){u.sessionHash='';u.expires=0;saveUser(u);return {ok:true};}
+ if(q.action==='changePassword'){
+  if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente.'};
+  if(u.blockUntil>Date.now())return {ok:false,code:'RATE',message:'Acesso temporariamente bloqueado.'};
+  if(!verifyPassword(u,q.currentPassword)){u.failures=(u.failures||0)+1;if(u.failures>=5){u.blockUntil=Date.now()+15*60000;u.failures=0;u.sessionHash='';u.expires=0;}saveUser(u);return {ok:false,code:'PASSWORD',message:'Senha atual incorreta.'};}
+  if(!passwordValid(q.newPassword)||q.newPassword===q.currentPassword)return {ok:false,code:'PASSWORD',message:'Use uma senha nova de 12 a 128 caracteres.'};
+  setPassword(u,q.newPassword,false);return issueSession(u);
+ }
+ if(u.mustChange)return {ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'};
+ if(!adminRequired(u))return {ok:false,code:'FORBIDDEN',message:'Acesso exclusivo do administrador.'};
+ if(q.action==='listUsers')return {ok:true,users:allUsers().map(publicUser).sort((a,b)=>a.login.localeCompare(b.login))};
+ if(q.action==='createUser'){
+  const login=userLogin(q.login),name=typeof q.name==='string'?q.name.trim():'';
+  if(!validLogin(login)||!name||name.length>80||!AUTH_ROLES.includes(q.role))return {ok:false,code:'USER',message:'Informe usuário, nome e perfil válidos.'};
+  if(readUser(login))return {ok:false,code:'USER',message:'Usuário já cadastrado.'};
+  if(allUsers().length>=200)return {ok:false,code:'USER',message:'Limite de 200 usuários atingido.'};
+  const password=temporaryPassword(),v={login,name,role:q.role,active:true};setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};
+ }
+ if(q.action==='resetUser'||q.action==='setUserActive'){
+  const login=userLogin(q.login),v=validLogin(login)?readUser(login):null;
+  if(!v||v.login===u.login)return {ok:false,code:'USER',message:'Use Minha conta para alterar sua senha. Não desative sua própria conta.'};
+  if(q.action==='resetUser'){const password=temporaryPassword();setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};}
+  if(typeof q.active!=='boolean')return {ok:false,code:'USER',message:'Status inválido.'};
+  v.active=q.active;v.sessionHash='';v.expires=0;v.failures=0;v.blockUntil=0;saveUser(v);return {ok:true,user:publicUser(v)};
+ }
+ return {ok:false,code:'ERROR',message:'Ação inválida.'};
+}
+
 function doPost(e){
  let lock;try{
   const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>180000)throw Error('Solicitação muito grande.');
-  const q=JSON.parse(raw);const p=PropertiesService.getScriptProperties();const key=p.getProperty('ATLAS_KEY');
-  if(!key||!equalKey(q.token,key))return reply({ok:false,code:'AUTH',message:'Chave inválida ou API não configurada.'});
-  if(!['read','commit'].includes(q.action))throw Error('Ação inválida.');
-  lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Atualize e tente novamente.'});
+  const q=JSON.parse(raw);const p=authProps();
+  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','read','commit'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
+  lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
+  if(q.action==='login')return reply(handleLogin(q));
+  const u=getSession(q.session);if(!u)return reply(badAuth());
+  if(!['read','commit'].includes(q.action))return reply(authAction(q,u));
+  if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
-  const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db});
+  const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
   if(q.schema!==2)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
-  const event=q.event&&q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,q.changes):validateOperation(state.db,q.event,q.changes);event.time=new Date().toISOString();
+  if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
+  const event=q.event&&q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,q.changes):validateOperation(state.db,q.event,q.changes);event.time=new Date().toISOString();event.login=u.login;
   const ej=JSON.stringify(event),cj=JSON.stringify(q.changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
   const rev=state.revision+1;
   const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
   sheet.getRange(rev+1,1,1,HEAD.length).setValues([row]);SpreadsheetApp.flush();
-  apply(state.db,q.changes,event);return reply({ok:true,revision:rev,db:state.db});
+  apply(state.db,q.changes,event);return reply({ok:true,revision:rev,db:state.db,user:publicUser(u),expires:u.expires});
  }catch(err){return reply({ok:false,code:'ERROR',message:String(err.message||err)});}finally{if(lock&&lock.hasLock())lock.releaseLock();}
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
