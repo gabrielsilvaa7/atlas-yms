@@ -1,6 +1,9 @@
-# Atlas YMS — v0.8
+# Atlas YMS — v0.9
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v0.9
+Substitua o backend/Code.gs e publique nova versão na implantação Web existente; não execute setupAdmin novamente. Interface: rolagem independente do conteúdo lateral, feedback de carregamento ligado às requisições, botão de atualizar a aba e atualização ao navegar. Sem exibição da revisão. Autenticação: cinco erros consecutivos bloqueiam por 15 minutos, revogam a sessão e impedem novos logins. Login correto antes do limite zera o contador. Administradores podem desbloquear usuários sem alterar senhas; em caso de bloqueio da conta inicial, execute unlockAdmin no editor do Apps Script. O limite de requisições global continua aplicável. Teste a implantação real.
 
 ## Atualização v0.8
 Interface responsiva: painel lateral com rolagem independente no desktop, menu recolhível abaixo de 1024px, tabelas em cartões até 720px, formulários adaptativos, cabeçalho fixo, acessibilidade de teclado e gestos de dois dedos no Pátio 3D. Mensagens de revisão removidas da interface; o controle de concorrência permanece interno. Atualização somente de front-end; mantenha o Apps Script v0.6. Recarregue o site.
