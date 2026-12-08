@@ -1,6 +1,9 @@
-# Atlas YMS — v0.7
+# Atlas YMS — v0.8
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v0.8
+Interface responsiva: painel lateral com rolagem independente no desktop, menu recolhível abaixo de 1024px, tabelas em cartões até 720px, formulários adaptativos, cabeçalho fixo, acessibilidade de teclado e gestos de dois dedos no Pátio 3D. Mensagens de revisão removidas da interface; o controle de concorrência permanece interno. Atualização somente de front-end; mantenha o Apps Script v0.6. Recarregue o site.
 
 ## Atualização v0.7
 A aba Pátio 3D é uma atualização exclusivamente de interface, compatível com a API v0.6. Recarregue o site. Modelo WebGL nativo, sem CDN, com 316 posições e 6 docas; cor por fluxo operacional, filtros, câmera e consulta. Os registros são lidos da base oficial ao abrir e a cada 60 segundos enquanto a aba está visível, além da atualização manual. O modelo é esquemático e não utiliza dimensões físicas homologadas. Não autoriza empilhamento ou içamento. Posições inferiores sem registro são sinalizadas sem inventar contêineres. O filtro de nível exclui docas, que não têm empilhamento. Navegadores sem WebGL devem usar o mapa de posições.
