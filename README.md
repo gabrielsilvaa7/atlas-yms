@@ -1,6 +1,9 @@
-# Atlas YMS — v1.2
+# Atlas YMS — v1.3
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.3 — tela cheia exclusiva do Pátio 3D
+Botão dentro da área interativa do modelo, no canto superior direito. Somente o viewport 3D entra em tela cheia; os indicadores, filtros e painéis ficam fora. Zoom, rotação, restauração da câmera e identificação do contêiner selecionado continuam disponíveis. Saída pelo botão ou Esc, com fallback para dispositivos sem Fullscreen API. Atualização apenas de front-end; mantenha o Apps Script atual.
 
 ## Atualização v1.2 — tela cheia e validação de entradas
 - Pátio 3D: botão Tela cheia, saída pelo botão/Esc e modo de ampliação dentro do navegador quando Fullscreen API indisponível. Filtros, seleção e gestos preservados.
