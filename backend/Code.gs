@@ -1,4 +1,4 @@
-/** Atlas YMS v1.0 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.2 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -9,7 +9,7 @@ function cleanType(name){return typeof name==='string'?name.trim().replace(/\s+/
 function validateTypeEvent(db,e,changes){
   const name=cleanType(e.typeName);
   must(Array.isArray(changes)&&changes.length===0&&Array.isArray(e.ids)&&e.ids.length===0&&Array.isArray(e.cargo)&&e.cargo.length===0&&txt(e.user,150)&&e.user.trim(),'Cadastro de tipo inválido.');
-  must(name.length>0&&name.length<=60&&TYPE_ROLES.includes(e.role),'Informe um nome de até 60 caracteres e um fluxo válido.');
+  must(name.length>0&&plain(e.typeName,60)&&plain(name,60)&&TYPE_ROLES.includes(e.role),'Informe um nome de até 60 caracteres e um fluxo válido.');
   must(db.types.length<500,'Limite de 500 tipos atingido.');
   must(!db.types.some(t=>typeKey(t.name)===typeKey(name)),'Tipo de contêiner já cadastrado.');
   return {time:'',action:'Cadastro de tipo',ids:[],detail:name+' · Fluxo: '+roleLabel(e.role),user:e.user.trim(),cargo:[],typeName:name,role:e.role};
@@ -30,7 +30,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.0',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.2',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
@@ -61,7 +61,7 @@ function pbkdf2(password,salt,rounds){
 }
 function authProps(){return PropertiesService.getScriptProperties();}
 function randomHex(){return (Utilities.getUuid()+Utilities.getUuid()).replace(/-/g,'').toLowerCase();}
-function userLogin(s){return typeof s==='string'?s.trim().toLowerCase():'';}
+function userLogin(s){return txt(s,40)?s.trim().toLowerCase():'';}
 function validLogin(s){return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(s);}
 function readUser(login){const raw=authProps().getProperty(USER_PREFIX+login);return raw?JSON.parse(raw):null;}
 function saveUser(u){authProps().setProperty(USER_PREFIX+u.login,JSON.stringify(u));}
@@ -73,8 +73,8 @@ function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u
 function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login);return u&&u.active&&!(u.blockUntil>Date.now())&&u.expires>Date.now()&&equalKey(digest(secret),u.sessionHash||'')?u:null;}
 function badAuth(){return {ok:false,code:'AUTH',message:'Sessão inválida ou expirada. Entre novamente.'};}
 function adminRequired(u){return u.role==='Administrador'&&!u.mustChange;}
-function passwordValid(p){return typeof p==='string'&&p.length>=12&&p.length<=128&&p.trim().length>=12;}
-function verifyPassword(u,password){return typeof password==='string'&&password.length<=128&&equalKey(pbkdf2(password,u.salt,u.rounds),u.hash);}
+function passwordValid(p){return safePasswordInput(p)&&p.length>=12&&p.trim().length>=12;}
+function verifyPassword(u,password){return safePasswordInput(password)&&equalKey(pbkdf2(password,u.salt,u.rounds),u.hash);}
 function authThrottle(){const p=authProps(),now=Date.now(),raw=p.getProperty('ATLAS_LOGIN_RATE'),r=raw?JSON.parse(raw):{start:0,count:0};if(now-r.start>=60000){r.start=now;r.count=0;}if(r.count>=60)return false;r.count++;p.setProperty('ATLAS_LOGIN_RATE',JSON.stringify(r));return true;}
 function blockedResult(u){
  const minutes=Math.max(1,Math.ceil((u.blockUntil-Date.now())/60000));
@@ -87,7 +87,7 @@ function failedPassword(u,code){
 }
 function handleLogin(q){
  const login=userLogin(q.login),password=q.password;
- if(!validLogin(login)||typeof password!=='string'||!password||password.length>128)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
+ if(!validLogin(login)||!safePasswordInput(password)||!password)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
  if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente em um minuto.'};
  const u=readUser(login);
  if(!u||!u.active)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
@@ -123,7 +123,7 @@ function authAction(q,u){
  if(q.action==='listUsers')return {ok:true,users:allUsers().map(publicUser).sort((a,b)=>a.login.localeCompare(b.login))};
  if(q.action==='createUser'){
   const login=userLogin(q.login),name=typeof q.name==='string'?q.name.trim():'';
-  if(!validLogin(login)||!name||name.length>80||!AUTH_ROLES.includes(q.role)||(q.role==='Solicitante'&&!['Pátio','Doca'].includes(q.scope)))return {ok:false,code:'USER',message:'Informe usuário, nome e perfil válidos.'};
+  if(!validLogin(login)||!name||!plain(q.name,80)||!plain(name,80)||!AUTH_ROLES.includes(q.role)||(q.role==='Solicitante'&&!['Pátio','Doca'].includes(q.scope)))return {ok:false,code:'USER',message:'Informe usuário, nome e perfil válidos.'};
   if(readUser(login))return {ok:false,code:'USER',message:'Usuário já cadastrado.'};
   if(allUsers().length>=200)return {ok:false,code:'USER',message:'Limite de 200 usuários atingido.'};
   const password=temporaryPassword(),v={login,name,role:q.role,scope:q.role==='Solicitante'?q.scope:'',active:true};setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};
@@ -163,27 +163,31 @@ function doPost(e){
  }catch(err){return reply({ok:false,code:'ERROR',message:String(err.message||err)});}finally{if(lock&&lock.hasLock())lock.releaseLock();}
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
-function safeCell(s){return /^[=+\-@\t\r]/.test(s)?"'"+s:s;}
+function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
 function readState(s){const db={version:1,schema:3,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
 function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
 function txt(v,max=500){return typeof v==='string'&&v.length<=max;}
+function validUnicode(v){try{encodeURIComponent(v);return true;}catch(e){return false;}}
+function plain(v,max){return txt(v,max)&&validUnicode(v)&&!/[<>\x00-\x1f\x7f-\x9f]/.test(v);}
+function safePasswordInput(v){return txt(v,128)&&validUnicode(v);}
+function newFieldsSafe(c,old){for(const [k,max] of [['id',40],['type',60],['cargoCategory',100],['ref',500]])if(!old||!eq(c[k],old[k]))must(plain(c[k],max),'Campo '+k+' inválido: texto simples de até '+max+' caracteres.');if(!old||!eq(c.cargo,old.cargo)){must(c.cargo.every(i=>plain(i.code,100)&&plain(i.desc,500)&&plain(i.um,30)),'Materiais: use texto simples nos campos.');}}
 function date(v){return txt(v,10)&&(!v||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v));}
 function cargo(v){return Array.isArray(v)&&v.length<=500&&v.every(i=>i&&Object.keys(i).length===4&&txt(i.code,100)&&i.code.trim()&&txt(i.desc,500)&&i.desc.trim()&&txt(i.um,30)&&i.um.trim()&&typeof i.qty==='number'&&Number.isFinite(i.qty)&&i.qty>0);}
 function slot(p){const m=/^([AB])-(\d{2})-([1-5])$/.exec(p);return !!m&&+m[2]>=1&&+m[2]<=(m[1]==='A'?40:39);}
 function validContainer(db,c){return c&&Object.keys(c).sort().join(',')==='cargo,cargoCategory,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&!!roleOf(db,c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&txt(c.cargoCategory,100)&&c.cargoCategory===normalizedCategory(c.cargoCategory)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?['1','2','3','4','5','6'].includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||roleOf(db,c.type)==='Origem')&&(c.loc!=='Devolvido'||(roleOf(db,c.type)==='Origem'&&!hasCargo(c)));}
 function placement(db,c){if(c.loc==='Doca'&&c.dock==='3')must(roleOf(db,c.type)==='Origem'&&hasCargo(c),'Doca 3: origem com carga.');if(c.loc==='Doca'&&c.dock==='4')must(receiver(db,c)&&!hasCargo(c),'Doca 4: VIX ou operador vazio.');}
 function validateOperation(db,e,changes){
- must(e&&Array.isArray(e.ids)&&e.ids.length>=1&&e.ids.length<=2&&new Set(e.ids).size===e.ids.length&&e.ids.every(x=>txt(x,100)&&x.trim())&&txt(e.detail,3000)&&txt(e.user,150)&&e.user.trim()&&cargo(e.cargo),'Evento inválido.');
+ must(e&&Array.isArray(e.ids)&&e.ids.length>=1&&e.ids.length<=2&&new Set(e.ids).size===e.ids.length&&e.ids.every(x=>txt(x,100)&&x.trim())&&plain(e.detail,3000)&&txt(e.user,150)&&e.user.trim()&&cargo(e.cargo),'Evento inválido.');
  must(Array.isArray(changes)&&changes.length===e.ids.length&&changes.every(c=>validContainer(db,c))&&new Set(changes.map(c=>c.id)).size===changes.length&&changes.every(c=>e.ids.includes(c.id)),'Contêineres inválidos.');
  const old=id=>db.containers.find(c=>c.id===id);const next=id=>changes.find(c=>c.id===id);const a=old(e.ids[0]),b=next(e.ids[0]);
  const unchanged=(a,b,except)=>Object.keys(a).filter(k=>!except.includes(k)).every(k=>eq(a[k],b[k]));
  switch(e.action){
- case 'Cadastro':must(e.ids.length===1&&!a&&['Entrada','Porto','Pátio','Doca','Fábrica'].includes(b.loc)&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(db,b);break;
- case 'Edição':must(e.ids.length===1&&a&&unchanged(a,b,['ref','portDue','demDue','cargoCategory'])&&!e.cargo.length,'Edição inválida.');if(hasCargo(a)!==hasCargo(b))placement(db,b);break;
+ case 'Cadastro':newFieldsSafe(b,null);must(e.ids.length===1&&!a&&['Entrada','Porto','Pátio','Doca','Fábrica'].includes(b.loc)&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(db,b);break;
+ case 'Edição':if(a)newFieldsSafe(b,a);must(e.ids.length===1&&a&&unchanged(a,b,['ref','portDue','demDue','cargoCategory'])&&!e.cargo.length,'Edição inválida.');if(hasCargo(a)!==hasCargo(b))placement(db,b);break;
  case 'Movimentação':must(e.ids.length===1&&a&&a.loc!=='Devolvido'&&DESTS.includes(b.loc)&&(a.loc!=='Saída'||b.loc==='Entrada')&&unchanged(a,b,['loc','pos','dock'])&&!e.cargo.length&&!eq([a.loc,a.pos,a.dock],[b.loc,b.pos,b.dock]),'Movimentação inválida.');placement(db,b);break;
- case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);must(e.ids.length===2&&a&&c&&roleOf(db,a.type)==='Origem'&&receiver(db,c)&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&hasCargo(a)&&!hasCargo(c)&&unchanged(a,b,['cargo','cargoCategory'])&&unchanged(c,d,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(d.cargo,a.cargo)&&d.cargoCategory===a.cargoCategory&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
+ case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);if(c&&d&&!eq(d.ref,c.ref)&&!eq(d.ref,a?.ref))must(plain(d.ref,500),'Referência inválida.');must(e.ids.length===2&&a&&c&&roleOf(db,a.type)==='Origem'&&receiver(db,c)&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&hasCargo(a)&&!hasCargo(c)&&unchanged(a,b,['cargo','cargoCategory'])&&unchanged(c,d,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(d.cargo,a.cargo)&&d.cargoCategory===a.cargoCategory&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
  case 'Descarga':must(e.ids.length===1&&a&&hasCargo(a)&&(a.loc==='Fábrica'||(a.loc==='Doca'&&['5','6'].includes(a.dock)))&&unchanged(a,b,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(e.cargo,a.cargo)&&(receiver(db,a)?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
  default:throw Error('Operação não permitida.');
  }
@@ -232,7 +236,7 @@ function workflow(db,cmd,u){
   c=db.containers.find(x=>x.id===cmd.containerId);
   must(c&&['Pátio','Doca'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
   must(!wfSourceBusy(db,c.id),'Já existe uma solicitação ativa para este contêiner.');
-  must(WF_PRIORITY.includes(cmd.priority)&&txt(cmd.note,500),'Informe a criticidade e uma observação válida.');
+  must(WF_PRIORITY.includes(cmd.priority)&&plain(cmd.note,500),'Informe a criticidade e uma observação válida.');
   const to=cmd.to;
   must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||c.loc==='Doca'&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
   const n=wfDestination(db,c,to);
