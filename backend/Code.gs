@@ -1,4 +1,4 @@
-/** Atlas YMS v0.9 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.0 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -15,7 +15,7 @@ function validateTypeEvent(db,e,changes){
   return {time:'',action:'Cadastro de tipo',ids:[],detail:name+' · Fluxo: '+roleLabel(e.role),user:e.user.trim(),cargo:[],typeName:name,role:e.role};
 }
 const DESTS=['Entrada','Saída','Pátio','Doca','Fábrica'];
-const LOCS=DESTS.concat(['Porto','Em trânsito','Devolvido']);
+const LOCS=DESTS.concat(['Porto','Em trânsito','Devolvido','Área de transferência']);
 function hasCargo(c){return !!(c.cargo.length||c.cargoCategory);}
 function receiver(db,c){return ['VIX','Outro'].includes(roleOf(db,c.type));}
 function normalizedCategory(s){return typeof s==='string'?s.trim().replace(/\s+/g,' '):'';}
@@ -30,10 +30,10 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'0.9',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.0',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
-const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador'];
+const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
 const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000, LOGIN_MAX=5, LOCK_MS=15*60*1000;
 const SHA_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
 const SHA_IV=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
@@ -66,7 +66,7 @@ function validLogin(s){return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(s);}
 function readUser(login){const raw=authProps().getProperty(USER_PREFIX+login);return raw?JSON.parse(raw):null;}
 function saveUser(u){authProps().setProperty(USER_PREFIX+u.login,JSON.stringify(u));}
 function allUsers(){const p=authProps().getProperties();return Object.keys(p).filter(k=>k.startsWith(USER_PREFIX)).map(k=>JSON.parse(p[k]));}
-function publicUser(u){return {login:u.login,name:u.name,role:u.role,active:u.active,mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
+function publicUser(u){return {login:u.login,name:u.name,role:u.role,scope:u.role==='Solicitante'?(u.scope||'Doca'):'',active:u.active,mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
 function setPassword(u,password,temporary){u.salt=randomHex().slice(0,32);u.rounds=KDF_ROUNDS;u.hash=pbkdf2(password,u.salt,u.rounds);u.mustChange=temporary;u.sessionHash='';u.expires=0;u.failures=0;u.blockUntil=0;}
 function temporaryPassword(){return randomHex().slice(0,24);}
 function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.expires=Date.now()+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
@@ -123,10 +123,10 @@ function authAction(q,u){
  if(q.action==='listUsers')return {ok:true,users:allUsers().map(publicUser).sort((a,b)=>a.login.localeCompare(b.login))};
  if(q.action==='createUser'){
   const login=userLogin(q.login),name=typeof q.name==='string'?q.name.trim():'';
-  if(!validLogin(login)||!name||name.length>80||!AUTH_ROLES.includes(q.role))return {ok:false,code:'USER',message:'Informe usuário, nome e perfil válidos.'};
+  if(!validLogin(login)||!name||name.length>80||!AUTH_ROLES.includes(q.role)||(q.role==='Solicitante'&&!['Pátio','Doca'].includes(q.scope)))return {ok:false,code:'USER',message:'Informe usuário, nome e perfil válidos.'};
   if(readUser(login))return {ok:false,code:'USER',message:'Usuário já cadastrado.'};
   if(allUsers().length>=200)return {ok:false,code:'USER',message:'Limite de 200 usuários atingido.'};
-  const password=temporaryPassword(),v={login,name,role:q.role,active:true};setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};
+  const password=temporaryPassword(),v={login,name,role:q.role,scope:q.role==='Solicitante'?q.scope:'',active:true};setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};
  }
  if(q.action==='resetUser'||q.action==='setUserActive'||q.action==='unlockUser'){
   const login=userLogin(q.login),v=validLogin(login)?readUser(login):null;
@@ -151,27 +151,27 @@ function doPost(e){
   if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==2)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==3)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
-  const event=q.event&&q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,q.changes):validateOperation(state.db,q.event,q.changes);event.time=new Date().toISOString();event.login=u.login;
-  const ej=JSON.stringify(event),cj=JSON.stringify(q.changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
+  let event,changes;if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(u.role==='Administrador','Operação direta exclusiva do administrador.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
+  const ej=JSON.stringify(event),cj=JSON.stringify(changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
   const rev=state.revision+1;
   const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
   sheet.getRange(rev+1,1,1,HEAD.length).setValues([row]);SpreadsheetApp.flush();
-  apply(state.db,q.changes,event);return reply({ok:true,revision:rev,db:state.db,user:publicUser(u),expires:u.expires});
+  apply(state.db,changes,event);return reply({ok:true,revision:rev,db:state.db,user:publicUser(u),expires:u.expires});
  }catch(err){return reply({ok:false,code:'ERROR',message:String(err.message||err)});}finally{if(lock&&lock.hasLock())lock.releaseLock();}
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[=+\-@\t\r]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,schema:2,demo:false,containers:[],events:[],types:defaultTypes()};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
-function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
+function readState(s){const db={version:1,schema:3,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
 function txt(v,max=500){return typeof v==='string'&&v.length<=max;}
 function date(v){return txt(v,10)&&(!v||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v));}
 function cargo(v){return Array.isArray(v)&&v.length<=500&&v.every(i=>i&&Object.keys(i).length===4&&txt(i.code,100)&&i.code.trim()&&txt(i.desc,500)&&i.desc.trim()&&txt(i.um,30)&&i.um.trim()&&typeof i.qty==='number'&&Number.isFinite(i.qty)&&i.qty>0);}
-function slot(p){const m=/^([AB])-(\d{2})-([1-4])$/.exec(p);return !!m&&+m[2]>=1&&+m[2]<=(m[1]==='A'?40:39);}
+function slot(p){const m=/^([AB])-(\d{2})-([1-5])$/.exec(p);return !!m&&+m[2]>=1&&+m[2]<=(m[1]==='A'?40:39);}
 function validContainer(db,c){return c&&Object.keys(c).sort().join(',')==='cargo,cargoCategory,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&!!roleOf(db,c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&txt(c.cargoCategory,100)&&c.cargoCategory===normalizedCategory(c.cargoCategory)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?['1','2','3','4','5','6'].includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||roleOf(db,c.type)==='Origem')&&(c.loc!=='Devolvido'||(roleOf(db,c.type)==='Origem'&&!hasCargo(c)));}
 function placement(db,c){if(c.loc==='Doca'&&c.dock==='3')must(roleOf(db,c.type)==='Origem'&&hasCargo(c),'Doca 3: origem com carga.');if(c.loc==='Doca'&&c.dock==='4')must(receiver(db,c)&&!hasCargo(c),'Doca 4: VIX ou operador vazio.');}
 function validateOperation(db,e,changes){
@@ -189,4 +189,83 @@ function validateOperation(db,e,changes){
  }
  const occupied=new Set();const all=db.containers.filter(c=>!e.ids.includes(c.id)).concat(changes);for(const c of all){const p=c.loc==='Pátio'?'P'+c.pos:c.loc==='Doca'?'D'+c.dock:'';must(!p||!occupied.has(p),'Posição ou doca já ocupada.');if(p)occupied.add(p);}
  return {time:'',action:e.action,ids:e.ids,detail:e.detail,user:e.user,cargo:e.cargo,cargoCategory:['Transbordo','Descarga'].includes(e.action)?a.cargoCategory:b.cargoCategory};
+}
+
+
+/* Workflow: server-authoritative, journaled atomically with container changes. */
+const WF_PRIORITY=['Normal','Urgente','Crítico'];
+function wfActive(r){return r.status==='Pendente'||r.status==='Em operação';}
+function wfPlace(c){return {loc:c.loc,pos:c.pos||'',dock:c.dock||''};}
+function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+p.pos:p.loc==='Doca'?' '+p.dock:'');}
+function wfKey(p){return p.loc==='Pátio'?'P:'+p.pos:p.loc==='Doca'?'D:'+p.dock:'';}
+function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
+function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
+function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&c.loc==='Pátio');}
+function wfStageAllowed(u,r){return u.role==='Administrador'||u.role===(r.stage==='Manobrista'?'Manobrista':'Operador');}
+function wfDestination(db,c,to,except=''){
+ must(to&&['Pátio','Doca'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
+ must(!wfReserved(db,to,except),'Destino reservado por outra solicitação.');
+ const n={...c,loc:to.loc,pos:to.loc==='Pátio'?to.pos:'',dock:to.loc==='Doca'?to.dock:''};
+ must(validContainer(db,n),'Endereço ou doca inválida.');
+ must(!eq(wfPlace(c),wfPlace(n)),'O contêiner já está nesse local.');
+ placement(db,n);
+ must(!db.containers.some(x=>x.id!==c.id&&wfKey(x)&&wfKey(x)===wfKey(n)),'Posição ou doca ocupada.');
+ return n;
+}
+function guardDirect(db,e,changes){
+ must(Array.isArray(changes),'Alterações inválidas.');
+ if(e.action==='Cadastro de tipo')return;
+ for(const id of e.ids||[])must(!wfSourceBusy(db,id),'Contêiner reservado por uma solicitação.');
+ for(const c of changes){
+  must(!wfReserved(db,c),'Destino reservado por uma solicitação.');
+  if(e.action==='Movimentação'){
+   const old=db.containers.find(x=>x.id===c.id);
+   must(old&&old.loc!=='Área de transferência'&&c.loc!=='Área de transferência','Use a fila de operação.');
+   must(!(['Pátio','Doca'].includes(old.loc)&&['Pátio','Doca'].includes(c.loc)),'Solicite a movimentação pela aba Solicitações.');
+  }
+ }
+}
+function workflow(db,cmd,u){
+ must(cmd&&['create','start','finish','cancel'].includes(cmd.kind),'Comando inválido.');
+ const now=new Date().toISOString(),person=u.name+' ('+u.login+')';let r,c,changes=[],action,detail;
+ if(cmd.kind==='create'){
+  c=db.containers.find(x=>x.id===cmd.containerId);
+  must(c&&['Pátio','Doca'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
+  must(!wfSourceBusy(db,c.id),'Já existe uma solicitação ativa para este contêiner.');
+  must(WF_PRIORITY.includes(cmd.priority)&&txt(cmd.note,500),'Informe a criticidade e uma observação válida.');
+  const to=cmd.to;
+  must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||c.loc==='Doca'&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
+  const n=wfDestination(db,c,to);
+  r={id:Utilities.getUuid(),containerId:c.id,from:wfPlace(c),to:wfPlace(n),priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:c.loc==='Doca'?'Manobrista':'Operador',status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:''};
+  action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority;
+ }else{
+  const previous=db.requests.find(x=>x.id===cmd.id);
+  must(previous&&wfActive(previous),'Solicitação não está ativa.');
+  r={...previous};c=db.containers.find(x=>x.id===r.containerId);must(c,'Contêiner não encontrado.');
+  if(cmd.kind==='cancel'){
+   must(r.status==='Pendente'&&!r.handoverAt&&(u.role==='Administrador'||u.role==='Solicitante'&&u.login===r.requestedBy),'Somente solicitação ainda não iniciada pode ser cancelada.');
+   r.status='Cancelada';action='Solicitação cancelada';detail=wfLabel(r.from)+' → '+wfLabel(r.to);
+  }else{
+   must(wfStageAllowed(u,r),'Perfil não autorizado para esta etapa.');
+   const expected=r.handoverAt?{loc:'Área de transferência',pos:'',dock:''}:r.from;
+   must(eq(wfPlace(c),expected),'Localização alterada; confira a operação.');
+   if(cmd.kind==='start'){
+    must(r.status==='Pendente','Operação já iniciada.');
+    must(!db.requests.some(x=>wfActive(x)&&x.status==='Em operação'&&x.assignedTo===u.login),'Conclua sua operação atual antes de iniciar outra.');
+    wfDestination(db,c,r.to,r.id);
+    r.status='Em operação';r.assignedTo=u.login;r.assignee=person;r.startedAt=now;action='Operação iniciada';detail=r.stage+' · '+wfLabel(r.from)+' → '+wfLabel(r.to);
+   }else{
+    must(r.status==='Em operação'&&(r.assignedTo===u.login||u.role==='Administrador'),'Somente o responsável ou administrador pode concluir.');
+    const final=wfDestination(db,c,r.to,r.id);
+    if(r.stage==='Manobrista'){
+     const n={...c,loc:'Área de transferência',pos:'',dock:''};must(validContainer(db,n),'Transferência inválida.');
+     changes=[n];r.handoverAt=now;r.stage='Operador';r.status='Pendente';r.assignedTo='';r.assignee='';r.startedAt='';action='Etapa manobrista concluída';detail='Doca '+r.from.dock+' → Área de transferência';
+    }else{
+     changes=[final];r.status='Concluída';r.completedAt=now;action='Solicitação concluída';detail=wfLabel(wfPlace(c))+' → '+wfLabel(r.to);
+    }
+   }
+  }
+  r.updatedAt=now;
+ }
+ return {event:{time:now,action,ids:[r.containerId],detail:detail+' · '+r.id,user:person,cargo:[],request:r},changes};
 }
