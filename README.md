@@ -1,6 +1,12 @@
-# Atlas YMS — v1.1
+# Atlas YMS — v1.2
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.2 — tela cheia e validação de entradas
+- Pátio 3D: botão Tela cheia, saída pelo botão/Esc e modo de ampliação dentro do navegador quando Fullscreen API indisponível. Filtros, seleção e gestos preservados.
+- Limites em todos os campos de texto (usuário 40; senha 128; buscas 150; identificação 40; tipo 60; nome 80; categoria 100; endereço 10; referência/observação 500; materiais 20.000 caracteres, até 500 linhas). Datas validadas por formato e intervalo. Dropdowns são opções controladas.
+- Senhas mantêm símbolos e são tratadas como dados opacos; validação de tamanho, texto simples nos novos dados operacionais, escape HTML e proteção de fórmulas nas exportações e no diário. Não é auditoria de segurança.
+- Atualize backend/Code.gs e publique nova versão da implantação. Esquema 3 e usuários/senhas/histórico mantidos. Não execute setup novamente. Homologue em navegador real.
 
 ## Atualização v1.1 — planta em U do Pátio 3D
 Atualização exclusiva do front-end, compatível com a API v1.0. Nenhuma migração de registros.
