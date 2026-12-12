@@ -1,6 +1,15 @@
-# Atlas YMS — v1.0
+# Atlas YMS — v1.1
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.1 — planta em U do Pátio 3D
+Atualização exclusiva do front-end, compatível com a API v1.0. Nenhuma migração de registros.
+- Lado de 128 m: A-01 a A-35 (7 colunas × 5 fileiras, 175 posições).
+- Lado diagonal: B-01 a B-35 (7 colunas × 5 fileiras, 175 posições).
+- Lado de 76,40 m: A-36 a A-40 e B-36 a B-39 (3 colunas × 3 fileiras, 45 posições).
+- Cada pilha mantém os níveis 1 a 5. Total 79 pilhas e 395 posições. As cores dos contêineres permanecem por tipo operacional, enquanto o piso diferencia os setores.
+- A planta aproximada inclui portaria, perímetro, espaço central de manobra e seis docas na lateral direita. Seleção orientada dos contêineres, foco por setor e destinos reservados.
+- A associação de endereços aos setores foi adotada para preservar os registros atuais; deve ser conferida com a sinalização e o posicionamento físico. Não é um projeto executivo, nem valida raios de giro, folgas ou segurança de empilhamento.
 
 ## Atualização v1.0
 - Substitua backend/Code.gs e publique uma nova versão da implantação existente. Não execute setup/setupAdmin novamente. O esquema 3 lê o diário anterior, acrescentando solicitações; versões anteriores do front-end não podem gravar.
