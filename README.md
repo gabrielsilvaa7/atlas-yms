@@ -1,6 +1,14 @@
-# Atlas YMS — v0.10
+# Atlas YMS — v1.0
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.0
+- Substitua backend/Code.gs e publique uma nova versão da implantação existente. Não execute setup/setupAdmin novamente. O esquema 3 lê o diário anterior, acrescentando solicitações; versões anteriores do front-end não podem gravar.
+- Capacidade lógica: 395 endereços (A: 200; B: 195), cinco níveis. Mapa e 3D atualizados. Validação física e de empilhamento continua necessária.
+- Perfil Solicitante com área Pátio (todas as solicitações) ou Doca (somente retirada de doca). Operador executa etapas da reach stacker. Manobrista executa retirada de doca. Administrador pode solicitar, acompanhar e executar etapas; operações administrativas existentes permanecem exclusivas do administrador.
+- Pátio → Pátio/Doca: solicitação → operador inicia → conclui; Doca → Pátio: solicitação → manobrista inicia/conclui → Área de transferência → operador inicia/conclui. Localização muda somente na conclusão de uma etapa. Criticidade Normal, Urgente, Crítico não altera a ordem cronológica.
+- Fila atualizada a cada 15 segundos enquanto visível e não ocupada. Uma solicitação ativa por contêiner; destino reservado até conclusão/cancelamento; uma operação iniciada por usuário. Cancelamento antes do início e antes da passagem ao operador. Autorizações, concorrência e alterações são validadas no servidor e registradas no diário.
+- Área de transferência é um estado lógico, sem endereço físico ou controle de prancha. Movimentações externas ao fluxo pátio/docas, cadastro, transbordo e descarga continuam administrativas. Homologue com a equipe antes de usar.
 
 ## Atualização v0.10
 Em Mapa do Pátio > Docas em operação, clique em uma doca livre, escolha o contêiner já armazenado no pátio e confirme. A movimentação preserva todos os dados e libera a posição anterior. Docas 3 e 4 mantêm as regras operacionais. Docas ocupadas abrem os detalhes. Não é necessário atualizar o Apps Script se a versão v0.9 já estiver implantada.
