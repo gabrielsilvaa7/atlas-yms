@@ -1,6 +1,12 @@
-# Atlas YMS — v1.10
+# Atlas YMS — v1.11
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.11 — execução exclusiva e confirmação interna
+- Operador/manobrista com tarefa em execução vê apenas a própria tarefa na aba Operação, inclusive ao recarregar ou entrar novamente. Demais abas de consulta permanecem acessíveis; administradores e solicitantes do pátio mantêm visão da fila. Ao concluir ou cancelar execução, volta à fila por criticidade/FIFO.
+- Cancelar execução devolve a tarefa à fila, conserva a reserva, etapa e eventual entrega à área de transferência, sem alterar a localização registrada. Somente responsável ou administrador pode cancelar execução. Confirme apenas se o contêiner continua na origem da etapa; se houve deslocamento, regularize com a supervisão. Cancelamento da solicitação antes do início continua separado.
+- Todas as confirmações nativas substituídas por modal interno centralizado, com fundo desfocado, texto em português e confirmação explícita. Escape/Voltar não executa a ação. Atualização automática não ocorre enquanto o modal está aberto.
+- Atualize Code.gs e a implantação existente (esquema 8). Sem setup; dados e histórico preservados. Homologue no navegador.
 
 ## Atualização v1.10 — cores e prioridade da fila
 - VIX preto, Operador Logístico amarelo e Origem verde no Mapa do Pátio, docas, identificação de tipos na consulta de contêineres e Pátio 3D, com legendas correspondentes.
