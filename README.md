@@ -1,6 +1,14 @@
-# Atlas YMS — v1.3
+# Atlas YMS — v1.4
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.4 — empilhamento e busca de contêineres
+- Atualize backend/Code.gs e publique uma nova versão da implantação existente. Esquema 4 impede gravações de clientes antigos; diário, usuários e senhas existentes preservados. Não execute setup novamente.
+- Níveis superiores só ficam disponíveis se todos os inferiores estiverem ocupados e sem solicitação ativa de retirada. Reservas não são apoio físico. Não se pode retirar um contêiner com outro acima ou reserva superior. Validações no servidor no cadastro, solicitação, início e conclusão de movimentações e movimentação direta.
+- Mapa, indicadores e listas de posição consideram apenas destinos aptos pela regra lógica de apoio; filtro de níveis bloqueados. Registros antigos com lacunas não são apagados nem reorganizados automaticamente; confira fisicamente e regularize antes de executar operações incompatíveis.
+- Solicitante do Pátio acessa todas as abas exceto Usuários, inclusive cadastro, tipos, transbordo, descarga, histórico, exportação, movimentações externas e acompanhamento da fila. Iniciar/concluir etapas continua reservado ao perfil responsável e administrador.
+- Seletores de contêiner nas solicitações, movimentações, transbordo e descarga têm busca instantânea por trecho do número, sem distinção entre maiúsculas/minúsculas, espaços e hífens. Cache em memória da sessão, atualizado com a base e limpo ao sair. Somente opções elegíveis podem ser escolhidas.
+- Regra lógica não substitui inspeção de estabilidade, compatibilidade, capacidade e segurança física da pilha. Homologue no Apps Script e navegador real.
 
 ## Atualização v1.3 — tela cheia exclusiva do Pátio 3D
 Botão dentro da área interativa do modelo, no canto superior direito. Somente o viewport 3D entra em tela cheia; os indicadores, filtros e painéis ficam fora. Zoom, rotação, restauração da câmera e identificação do contêiner selecionado continuam disponíveis. Saída pelo botão ou Esc, com fallback para dispositivos sem Fullscreen API. Atualização apenas de front-end; mantenha o Apps Script atual.
