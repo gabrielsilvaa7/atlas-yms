@@ -600,7 +600,7 @@ function renderRequestTargets(){
  const c=get($('reqContainer').value),loc=$('reqLoc').value;renderRemovalPreview(c);options('reqLoc',c?(c.loc==='Doca'?['Pátio']:['Pátio','Doca']):[],'Selecione o destino');
  if(c&&c.loc==='Doca')$('reqLoc').value='Pátio';else if(c&&['Pátio','Doca'].includes(loc))$('reqLoc').value=loc;
  const p=$('reqLoc').value;$('reqPosField').hidden=p!=='Pátio';$('reqDockField').hidden=p!=='Doca';$('reqPos').required=p==='Pátio';$('reqDock').required=p==='Doca';
- const addresses=availablePositions(c?.id||'');
+ const blockers=removalEstimate(db.containers,c).blockers;const addresses=availablePositions(c?.id||'').filter(pos=>!blockers.some(b=>removalRelation(removalAddress(b.pos),removalAddress(pos))));
  options('reqPos',addresses,'Selecione uma posição disponível');options('reqDock',Array.from({length:6},(_,i)=>String(i+1)).filter(d=>c&&dockEligible(c,d)&&freeTarget({loc:'Doca',dock:d})).map(d=>[d,'Doca '+d]),'Selecione uma doca livre');
 }
 function clearRequestPreset(){delete $('reqContainer').dataset.prefPos;delete $('reqContainer').dataset.prefDock}
@@ -623,11 +623,11 @@ function removalPanel(c,r=null,queue=false){
  const count=active?est.count:r.initialRemovals;
  if(!Number.isInteger(count))return '';
  const initial=r&&Number.isInteger(r.initialRemovals)?r.initialRemovals:null;
- const title=active?'Remoções restantes':'Remoções estimadas na solicitação';
+ const title=!r?'Remoções necessárias (estimativa)':active?'Remoções restantes':'Remoções estimadas na solicitação';
  const summary=active?est.above+' acima · '+est.front+' à frente':(Number.isInteger(r.initialAbove)?r.initialAbove+' acima · '+r.initialFront+' à frente':'');
  const list=active&&count?'<details class="removal-details"><summary>Ver '+count+' contêiner(es) bloqueando o acesso</summary><ul>'+est.blockers.map(b=>'<li><strong>'+esc(b.id)+'</strong> · '+esc(b.pos)+' · '+esc(b.reason)+(requestBusy(b.id)?' · Solicitação ativa':'')+(queue&&manageOperations()&&!requestBusy(b.id)&&canRequest(get(b.id))? ' '+btn('Solicitar remoção','request-container',b.id):'')+'</li>').join('')+'</ul></details>':'';
- const hint=active&&count?'Registre as movimentações dos bloqueadores antes de iniciar a retirada do alvo.':active&&reservedAccess(c,r?.id||'')?'Acesso com destino reservado. Aguarde a liberação.':'';
- return '<div class="removal-box '+(count?'removal-warn':'removal-clear')+'"><div class="removal-main"><div><small>'+title+'</small><strong>'+count+'</strong></div><div><b>'+esc(count?'Acesso bloqueado':'Sem remoções adicionais')+'</b><small>'+esc(summary)+'</small>'+(initial!==null&&active?'<small>Estimativa inicial: '+initial+'</small>':'')+'</div></div>'+list+(hint?'<p class="muted">'+esc(hint)+'</p>':'')+'</div>';
+ const hint=active&&count?'Solicite e conclua as movimentações dos bloqueadores antes de iniciar a retirada do alvo.':active&&reservedAccess(c,r?.id||'')?'Acesso com destino reservado. Aguarde a liberação.':'';
+ return '<div class="removal-box '+(count?'removal-warn':'removal-clear')+'"><div class="removal-main"><div><small>'+title+'</small><strong>'+count+'</strong></div><div><b>'+esc(!active?'Estimativa registrada':count?'Acesso bloqueado':'Sem remoções adicionais')+'</b><small>'+esc(summary)+'</small>'+(initial!==null&&active?'<small>Estimativa inicial: '+initial+'</small>':'')+'</div></div>'+list+(hint?'<p class="muted">'+esc(hint)+'</p>':'')+'</div>';
 }
 function renderRemovalPreview(c){const el=$('reqRemovalPreview');el.hidden=!c;el.innerHTML=c?removalPanel(c):'';}
 
