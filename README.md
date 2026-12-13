@@ -1,6 +1,14 @@
-# Atlas YMS — v1.6
+# Atlas YMS — v1.7
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.7 — Programação
+- Atualize backend/Code.gs e publique nova versão da implantação existente. O esquema de movimentações permanece 5; usuários, senhas e diário não são alterados. A aba PROGRAMACAO é criada automaticamente na primeira importação; não execute setup novamente.
+- Menu Programação: Diária, Semanal e Mensal. Todos os perfis autenticados consultam; administrador e solicitante do pátio importam. Cada dia, semana (segunda a domingo) ou mês possui plano independente. Selecione o período antes de importar.
+- Excel .xlsx: DATA, LINHA, IMPAM, MODELO, LOTE, CONTÊINER ORIGEM, CONTÊINER TRANSBORDO, CARGA, PRIORIDADE DO IMPAM, PRIORIDADE GERAL. Diária: nove colunas sem DATA, vinculadas ao dia selecionado. Cabeçalhos aceitam variação de caixa, acento e ordem, mas não colunas adicionais. A importação confere datas, números de contêiner e prioridades inteiras positivas (em branco quando ainda não definidas). CARGA permanece texto, aceitando kits, PARTS e combinações. Códigos textuais e formatos simples de zeros à esquerda são preservados; use células de texto para códigos longos.
+- Validação e prévia antes de publicar; se várias abas do arquivo forem válidas, é possível escolher uma. Até 3.000 registros, 15 MB de arquivo e aproximadamente 1,45 milhão de caracteres de dados por publicação. Navegador moderno com suporte à descompactação ZIP. Não executa fórmulas; lê seus valores já calculados. Não suporta .xls antigo ou arquivos protegidos por senha.
+- Publicação substitui a versão consultada somente daquele período; versões anteriores permanecem na planilha, com autor e data. Não edite a aba de armazenamento manualmente. Não cria tarefas, reservas, alterações de localização ou movimentações. Diária não é gerada automaticamente a partir da semanal/mensal.
+- Consulta por linha, número de contêiner, IMPAM, modelo e demais campos; ordenação por data, prioridade geral numérica, IMPAM e prioridade do IMPAM. Prioridades vazias vêm ao fim da ordenação correspondente. Não infere prioridades da carga. Atualize pelo cabeçalho para consultar a última versão publicada. Homologue a importação no navegador real.
 
 ## Atualização v1.6 — navegação e relatórios
 - Atualização exclusivamente do front-end, compatível com a API v1.5 (esquema 5). Não é necessário alterar o Apps Script se já estiver atualizado.
