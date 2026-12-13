@@ -1,6 +1,14 @@
-# Atlas YMS — v1.5
+# Atlas YMS — v1.6
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.6 — navegação e relatórios
+- Atualização exclusivamente do front-end, compatível com a API v1.5 (esquema 5). Não é necessário alterar o Apps Script se já estiver atualizado.
+- Menu: Pátio 3D, Mapa do Pátio, Visão geral, Solicitações, Operação, Movimentações, Transbordo, Usuários e Minha conta, conforme o perfil. Novos ícones nas filas.
+- Movimentações agrupa Realizadas, Registrar, Contêineres, Tipos de contêiner e Histórico. Perfis que antes tinham acesso apenas à consulta de contêineres mantêm essa consulta dentro de Movimentações, sem ampliar a autorização de escrita. Visão geral agrupa Indicadores e Prazos.
+- Minha conta e Usuários são exclusivas do administrador na navegação. A alteração obrigatória de senha temporária continua disponível no primeiro acesso de todos os perfis.
+- Solicitações mostra apenas Pendente e Em operação, com busca por trecho do número de contêiner. Concluídas/canceladas permanecem no diário e Histórico.
+- Realizadas filtra movimentos diretos, conclusão da retirada de doca pelo manobrista e conclusão da movimentação pelo operador. Exclui pedidos, início de tarefas, cadastros, transbordo e descarga sem mudança de endereço. Exporta CSV com o mesmo recorte, datas inclusivas e horário de Manaus. O Histórico completo mantém sua exportação anterior.
 
 ## Atualização v1.5 — estimativa de remoções
 - Atualize backend/Code.gs na implantação atual. Esquema 5; clientes anteriores não gravam. Usuários, senhas e diário preservados.
