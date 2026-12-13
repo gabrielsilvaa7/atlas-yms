@@ -1,6 +1,13 @@
-# Atlas YMS — v1.4
+# Atlas YMS — v1.5
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.5 — estimativa de remoções
+- Atualize backend/Code.gs na implantação atual. Esquema 5; clientes anteriores não gravam. Usuários, senhas e diário preservados.
+- Estimativa lógica por setor e coluna: contêineres acima do alvo na mesma pilha, mais os das fileiras mais próximas da área de manobra no mesmo alinhamento e no nível do alvo ou superior. Profundidade frontal: fileira 1 do lado 128 m, fileira 5 do diagonal, fileira 3 do lado 76,40 m. Contagem exclui o alvo e não inclui recolocação dos bloqueadores.
+- Solicitante vê a quantidade e a lista antes de enviar; fila e acompanhamento exibem a quantidade restante, recalculada a cada atualização da base (15 s na fila), e a estimativa inicial registrada no diário. Solicitações antigas sem estimativa inicial mantêm contagem atual, sem reconstruir números históricos.
+- Alvos bloqueados podem ser solicitados. A retirada só pode ser iniciada/concluída após desobstrução registrada; as remoções são solicitadas e executadas separadamente. A fila permanece cronológica, mas outras tarefas liberadas podem ser iniciadas enquanto a mais antiga está bloqueada. Destinos em conflito com a retirada dos próprios bloqueadores são rejeitados.
+- Estimativa baseada na planta esquemática e hipótese de acesso frontal. Não é cálculo de alcance ou plano de içamento; valide endereços, direção de acesso, capacidade e condições físicas com engenharia e operação. Não cria automaticamente destinos de remanejamento.
 
 ## Atualização v1.4 — empilhamento e busca de contêineres
 - Atualize backend/Code.gs e publique uma nova versão da implantação existente. Esquema 4 impede gravações de clientes antigos; diário, usuários e senhas existentes preservados. Não execute setup novamente.
