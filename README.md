@@ -1,6 +1,11 @@
-# Atlas YMS — v1.9
+# Atlas YMS — v1.10
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.10 — cores e prioridade da fila
+- VIX preto, Operador Logístico amarelo e Origem verde no Mapa do Pátio, docas, identificação de tipos na consulta de contêineres e Pátio 3D, com legendas correspondentes.
+- Fila de Operação ordenada por criticidade (Crítico, Urgente, Normal); FIFO pela data/hora original da solicitação dentro de cada criticidade. Empates exatos preservam a ordem do diário. Não interrompe operações em andamento nem altera as regras de autorização e desobstrução.
+- Atualização somente do front-end; mantém compatibilidade com backend v1.9 (esquema 7). Atualize a página.
 
 ## Atualização v1.9 — categoria de carga e orientação do bloco A
 - Cadastro: Matéria-Prima, Ativo, PCB, Produto Acabado e Outros (texto livre até 20 caracteres). Campo vazio continua permitido para contêiner vazio/carga não informada. Categorias antigas acima do limite permanecem inalteradas até escolha de outra.
