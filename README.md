@@ -1,6 +1,12 @@
-# Atlas YMS — v1.8
+# Atlas YMS — v1.9
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.9 — categoria de carga e orientação do bloco A
+- Cadastro: Matéria-Prima, Ativo, PCB, Produto Acabado e Outros (texto livre até 20 caracteres). Campo vazio continua permitido para contêiner vazio/carga não informada. Categorias antigas acima do limite permanecem inalteradas até escolha de outra.
+- Limite free time portuário removido do formulário, preservado nos dados anteriores. Demurrage exibido apenas para tipo de fluxo Origem; prazos históricos preservados. Backend valida novas entradas e alterações.
+- Inversão de fileiras do setor de 128 m: A-01–07 junto à parede, A-29–35 junto à área de circulação. Bloco B e setor lateral mantêm coordenadas. Estimativa de remoções, reservas e seleção 3D usam a mesma orientação. Nenhuma renumeração dos registros existentes.
+- IMPORTANTE: antes de publicar, interrompa movimentações em execução e confira se os endereços físicos e reservas correspondem à nova orientação. A mesma identificação A-01 representa agora outra coordenada gráfica; não há movimentação física automática. Homologue no navegador/Apps Script. Atualize Code.gs e implantação existente (esquema 7), sem setup.
 
 ## Atualização v1.8 — entrada pelo Mapa do Pátio
 - Clique em posição disponível para abrir a janela de cadastro, sem navegar para Solicitações. Informe identificação, tipo e dados opcionais; destino pré-selecionado e criticidade Normal por padrão.
