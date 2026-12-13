@@ -1,4 +1,4 @@
-/** Atlas YMS v1.5 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.7 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,7 +30,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.5',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.7',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
@@ -141,14 +141,15 @@ function authAction(q,u){
 
 function doPost(e){
  let lock;try{
-  const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>180000)throw Error('Solicitação muito grande.');
-  const q=JSON.parse(raw);const p=authProps();
-  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser','read','commit'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
+  const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>1500000)throw Error('Solicitação muito grande.');
+  const q=JSON.parse(raw);const p=authProps();if(raw.length>180000&&q?.action!=='planImport')throw Error('Solicitação muito grande.');
+  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser','read','commit','planRead','planImport'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
   lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
   if(q.action==='login')return reply(handleLogin(q));
   const u=getSession(q.session);if(!u)return reply(badAuth());
-  if(!['read','commit'].includes(q.action))return reply(authAction(q,u));
+  if(!['read','commit','planRead','planImport'].includes(q.action))return reply(authAction(q,u));
   if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
+  if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
   if(q.schema!==5)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
@@ -317,4 +318,69 @@ function workflow(db,cmd,u){
   r.updatedAt=now;
  }
  return {event:{time:now,action,ids:[r.containerId],detail:detail+' · '+r.id,user:person,cargo:[],request:r},changes};
+}
+
+
+/* Programação: independent append-only snapshots, one atomic row per import.
+   No changes to container journal, requests, locations or user credentials. */
+const PLAN_TAB='PROGRAMACAO',PLAN_HEAD=['Chave do período','Metadados JSON','Partes JSON','Dados JSON (1+)'],PLAN_MAX_ROWS=3000;
+const PLAN_FIELDS=['date','line','impam','model','lot','origin','transfer','load','impamPriority','generalPriority'];
+function planPeriod(kind,period){
+ must(['daily','weekly','monthly'].includes(kind),'Tipo de programação inválido.');
+ if(kind==='monthly'){must(typeof period==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period)&&date(period+'-01')&&period.slice(0,4)>='1900','Mês inválido.');return {kind,period,start:period+'-01',end:period+'-31'};}
+ must(typeof period==='string'&&period&&date(period)&&period.slice(0,4)>='1900','Data inválida.');
+ const d=new Date(period+'T00:00:00Z');if(kind==='weekly')must(d.getUTCDay()===1,'Selecione a segunda-feira da semana.');
+ d.setUTCDate(d.getUTCDate()+(kind==='weekly'?6:0));
+ return {kind,period,start:period,end:d.toISOString().slice(0,10)};
+}
+function planPriority(value){
+ if(value==='')return '';
+ must(typeof value==='string'&&/^\d{1,9}$/.test(value)&&Number(value)>0,'Prioridade deve ser um inteiro positivo ou ficar em branco.');
+ return String(Number(value));
+}
+function planNormalize(row,scope,index){
+ must(row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length===10&&PLAN_FIELDS.every(k=>Object.prototype.hasOwnProperty.call(row,k)),'Linha '+index+': estrutura inválida.');
+ const o={};for(const k of PLAN_FIELDS){const v=row[k];must(plain(v,k==='load'?200:120),'Linha '+index+': campo '+k+' inválido.');o[k]=v.trim();}
+ if(scope.kind==='daily')must(o.date===''||o.date===scope.period,'Linha '+index+': data diária incompatível.');
+ else must(o.date&&date(o.date)&&o.date>=scope.start&&o.date<=scope.end,'Linha '+index+': DATA fora do período escolhido.');
+ if(scope.kind==='daily')o.date=scope.period;
+ must(o.origin||o.transfer,'Linha '+index+': informe pelo menos um número de contêiner.');
+ o.impamPriority=planPriority(o.impamPriority);o.generalPriority=planPriority(o.generalPriority);
+ return o;
+}
+function planSheet(ss,create){
+ let sheet=ss.getSheetByName(PLAN_TAB);if(!sheet&&create){sheet=ss.insertSheet(PLAN_TAB);sheet.getRange(1,1,1,PLAN_HEAD.length).setValues([PLAN_HEAD]);sheet.setFrozenRows(1);}
+ if(sheet)must(eq(sheet.getRange(1,1,1,PLAN_HEAD.length).getValues()[0],PLAN_HEAD),'Cabeçalho de PROGRAMACAO incompatível. Não edite a aba diretamente.');
+ return sheet;
+}
+function planRead(sheet,scope){
+ if(!sheet||sheet.getLastRow()<2)return {meta:null,rows:[]};
+ const key=scope.kind+':'+scope.period,keys=sheet.getRange(2,1,sheet.getLastRow()-1,1).getValues();
+ let index=-1;for(let i=keys.length-1;i>=0;i--)if(keys[i][0]===key){index=i+2;break;}
+ if(index<0)return {meta:null,rows:[]};
+ const head=sheet.getRange(index,1,1,3).getValues()[0],meta=JSON.parse(head[1]),n=Number(head[2]);
+ must(Number.isInteger(n)&&n>=1&&n<=60&&meta.kind===scope.kind&&meta.period===scope.period,'Programação inconsistente.');
+ const rows=sheet.getRange(index,4,1,n).getValues()[0].flatMap(x=>JSON.parse(x));
+ must(rows.length===meta.count,'Programação incompleta.');return {meta,rows};
+}
+function planChunks(rows){
+ const chunks=[];let current=[],length=2;
+ for(const row of rows){const encoded=JSON.stringify(row);if(length+encoded.length+1>40000){chunks.push('['+current.join(',')+']');current=[];length=2;}current.push(encoded);length+=encoded.length+1;}
+ if(current.length)chunks.push('['+current.join(',')+']');must(chunks.length>=1&&chunks.length<=60,'Arquivo muito grande.');return chunks;
+}
+function planAction(q,u,p){
+ const scope=planPeriod(q.kind,q.period),ss=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID'));
+ if(q.action==='planRead')return {ok:true,...planRead(planSheet(ss,false),scope)};
+ if(!canManageOperations(u))return {ok:false,code:'FORBIDDEN',message:'Perfil autorizado somente para consulta.'};
+ must(Array.isArray(q.rows)&&q.rows.length>=1&&q.rows.length<=PLAN_MAX_ROWS,'Importe entre 1 e '+PLAN_MAX_ROWS+' linhas.');
+ must(plain(q.filename,200)&&q.filename.trim(),'Nome de arquivo inválido.');
+ const rows=q.rows.map((r,i)=>planNormalize(r,scope,i+2)),chunks=planChunks(rows);
+ const sheet=planSheet(ss,true),previous=planRead(sheet,scope);
+ if((q.previousId||'')!==(previous.meta?.id||''))return {ok:false,code:'CONFLICT',message:'A programação foi atualizada por outro usuário. Atualize e importe novamente.'};
+ const meta={id:Utilities.getUuid(),kind:scope.kind,period:scope.period,filename:q.filename,importedAt:new Date().toISOString(),user:u.name+' ('+u.login+')',count:rows.length};
+ const data=[scope.kind+':'+scope.period,JSON.stringify(meta),chunks.length,...chunks],index=sheet.getLastRow()+1;
+ if(sheet.getMaxColumns()<data.length)sheet.insertColumnsAfter(sheet.getMaxColumns(),data.length-sheet.getMaxColumns());
+ if(sheet.getMaxRows()<index)sheet.insertRowsAfter(sheet.getMaxRows(),index-sheet.getMaxRows());
+ sheet.getRange(index,1,1,data.length).setValues([data]);SpreadsheetApp.flush();
+ return {ok:true,meta,rows};
 }
