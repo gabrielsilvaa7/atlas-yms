@@ -1,6 +1,12 @@
-# Atlas YMS — v1.7
+# Atlas YMS — v1.8
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.8 — entrada pelo Mapa do Pátio
+- Clique em posição disponível para abrir a janela de cadastro, sem navegar para Solicitações. Informe identificação, tipo e dados opcionais; destino pré-selecionado e criticidade Normal por padrão.
+- Confirmação registra contêiner na Entrada e cria solicitação de armazenagem na mesma revisão do diário. A posição fica reservada até o operador concluir; cancelamento libera a posição e mantém o cadastro na Entrada, apto a nova solicitação.
+- Validações de apoio, reserva, duplicidade e permissões no servidor. Cadastro direto em Pátio e movimentação direta Entrada → Pátio rejeitados. Administrador e Solicitante do Pátio podem registrar; demais perfis mantêm as autorizações anteriores.
+- Atualize backend/Code.gs na implantação existente (esquema 6). Não execute setup novamente. Histórico, programação e usuários preservados. Homologue no navegador e no Apps Script.
 
 ## Atualização v1.7 — Programação
 - Atualize backend/Code.gs e publique nova versão da implantação existente. O esquema de movimentações permanece 5; usuários, senhas e diário não são alterados. A aba PROGRAMACAO é criada automaticamente na primeira importação; não execute setup novamente.
