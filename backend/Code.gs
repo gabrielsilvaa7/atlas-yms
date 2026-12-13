@@ -1,4 +1,4 @@
-/** Atlas YMS v1.7 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.8 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,7 +30,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.7',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.8',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
@@ -152,10 +152,10 @@ function doPost(e){
   if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==5)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==6)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
-  let event,changes;if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
+  let event,changes;if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
   const ej=JSON.stringify(event),cj=JSON.stringify(changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
   const rev=state.revision+1;
   const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
@@ -165,7 +165,7 @@ function doPost(e){
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,schema:5,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function readState(s){const db={version:1,schema:6,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
 function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
@@ -245,7 +245,7 @@ function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+p.pos:p.loc==='Doca'?'
 function wfKey(p){return p.loc==='Pátio'?'P:'+p.pos:p.loc==='Doca'?'D:'+p.dock:'';}
 function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
 function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
-function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&c.loc==='Pátio');}
+function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&['Entrada','Pátio'].includes(c.loc));}
 function wfStageAllowed(u,r){return u.role==='Administrador'||u.role===(r.stage==='Manobrista'?'Manobrista':'Operador');}
 function wfDestination(db,c,to,except='',planning=false){
  must(to&&['Pátio','Doca'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
@@ -264,25 +264,38 @@ function guardDirect(db,e,changes){
  for(const id of e.ids||[])must(!wfSourceBusy(db,id),'Contêiner reservado por uma solicitação.');
  for(const c of changes){
   must(!wfReserved(db,c),'Destino reservado por uma solicitação.');
-  if(e.action==='Cadastro')stackArrival(db,c);
+  if(e.action==='Cadastro'){must(c.loc!=='Pátio','Entrada no pátio exige uma solicitação de armazenagem.');stackArrival(db,c);}
   if(e.action==='Movimentação'){
    const old=db.containers.find(x=>x.id===c.id);
    must(old&&old.loc!=='Área de transferência'&&c.loc!=='Área de transferência','Use a fila de operação.');
    stackDeparture(db,old);stackArrival(db,c);
-   must(!(['Pátio','Doca'].includes(old.loc)&&['Pátio','Doca'].includes(c.loc)),'Solicite a movimentação pela aba Solicitações.');
+   must(!(old.loc==='Entrada'&&c.loc==='Pátio')&&!(['Pátio','Doca'].includes(old.loc)&&['Pátio','Doca'].includes(c.loc)),'Solicite a movimentação pela aba Solicitações.');
   }
  }
 }
+
+/* Cadastro e solicitação de armazenagem: uma única revisão, sem ocupação prematura. */
+function registerYardEntry(db,e,changes,u){
+ must(canManageOperations(u),'Perfil sem permissão para registrar entrada.');
+ must(Array.isArray(changes)&&changes.length===1&&changes[0]&&changes[0].loc==='Entrada','O novo contêiner deve aguardar na Entrada.');
+ const c=changes[0];must(e.to&&e.to.loc==='Pátio'&&slot(e.to.pos)&&e.to.dock==='','Informe uma posição válida no pátio.');
+ const cadastro=validateOperation(db,{...e,action:'Cadastro',detail:'Entrada',user:u.name+' ('+u.login+')'},changes);
+ const staged={...db,containers:db.containers.concat(c)};
+ const result=workflow(staged,{kind:'create',containerId:c.id,to:{loc:'Pátio',pos:e.to.pos,dock:''},priority:e.priority||'Normal',note:''},u);
+ const r=result.event.request;
+ return {changes,event:{...cadastro,action:'Entrada com solicitação',detail:'Entrada → '+wfLabel(r.to)+' · Aguardando operador · '+r.id,request:r}};
+}
+
 function workflow(db,cmd,u){
  must(cmd&&['create','start','finish','cancel'].includes(cmd.kind),'Comando inválido.');
  const now=new Date().toISOString(),person=u.name+' ('+u.login+')';let r,c,changes=[],action,detail;
  if(cmd.kind==='create'){
   c=db.containers.find(x=>x.id===cmd.containerId);
-  must(c&&['Pátio','Doca'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
+  must(c&&['Entrada','Pátio','Doca'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
   must(!wfSourceBusy(db,c.id),'Já existe uma solicitação ativa para este contêiner.');
   must(WF_PRIORITY.includes(cmd.priority)&&plain(cmd.note,500),'Informe a criticidade e uma observação válida.');
   const to=cmd.to;
-  must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||c.loc==='Doca'&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
+  must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||['Entrada','Doca'].includes(c.loc)&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
   const n=wfDestination(db,c,to,'',true);
   const estimate=removalEstimate(db.containers,c);
   if(n.loc==='Pátio')must(!estimate.blockers.some(b=>removalRelation(removalAddress(b.pos),removalAddress(n.pos))),'Escolha um destino fora da área de acesso dos bloqueadores.');
