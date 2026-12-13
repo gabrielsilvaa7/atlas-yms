@@ -284,6 +284,7 @@ function workflow(db,cmd,u){
   must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||c.loc==='Doca'&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
   const n=wfDestination(db,c,to,'',true);
   const estimate=removalEstimate(db.containers,c);
+  if(n.loc==='Pátio')must(!estimate.blockers.some(b=>removalRelation(removalAddress(b.pos),removalAddress(n.pos))),'Escolha um destino fora da área de acesso dos bloqueadores.');
   r={id:Utilities.getUuid(),containerId:c.id,from:wfPlace(c),to:wfPlace(n),priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:c.loc==='Doca'?'Manobrista':'Operador',status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
   action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority+' · '+estimate.count+' remoções estimadas';
  }else{
