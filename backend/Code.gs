@@ -1,4 +1,4 @@
-/** Atlas YMS v1.4 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.5 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,7 +30,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.4',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.5',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
@@ -151,7 +151,7 @@ function doPost(e){
   if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==4)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==5)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
   let event,changes;if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
@@ -164,7 +164,7 @@ function doPost(e){
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,schema:4,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function readState(s){const db={version:1,schema:5,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
 function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
@@ -200,14 +200,37 @@ function validateOperation(db,e,changes){
 const WF_PRIORITY=['Normal','Urgente','Crítico'];
 function canManageOperations(u){return u.role==='Administrador'||u.role==='Solicitante'&&u.scope==='Pátio';}
 // Use only confirmed physical occupants, never a reservation, as a support.
+
+// Layout mapping mirrors y3pile. Depth 1 is adjacent to the central maneuver area.
+function removalAddress(pos){
+ const m=/^([AB])-(\d{2})-([1-5])$/.exec(String(pos||''));if(!m)return null;
+ const b=m[1],n=+m[2],level=+m[3];if(n<1||n>(b==='A'?40:39))return null;
+ const sector=n<=35?(b==='A'?'L128':'DIAG'):'L76',cols=sector==='L76'?3:7,i=n<=35?n-1:(b==='A'?n-36:n-31),row=Math.floor(i/cols)+1;
+ return {sector,col:i%cols+1,row,depth:sector==='L128'?row:(sector==='L76'?4:6)-row,level};
+}
+function removalRelation(target,other){
+ if(!target||!other||target.sector!==other.sector||target.col!==other.col)return '';
+ if(other.depth===target.depth&&other.level>target.level)return 'Acima';
+ if(other.depth<target.depth&&other.level>=target.level)return 'À frente';
+ return '';
+}
+function removalEstimate(containers,c){
+ if(!c||c.loc!=='Pátio')return {count:0,above:0,front:0,blockers:[]};
+ const p=removalAddress(c.pos);if(!p)return {count:0,above:0,front:0,blockers:[]};
+ const blockers=containers.filter(x=>x.id!==c.id&&x.loc==='Pátio').map(x=>{const q=removalAddress(x.pos),reason=removalRelation(p,q);return reason?{id:x.id,pos:x.pos,reason,depth:q.depth,level:q.level}:null}).filter(Boolean).sort((a,b)=>a.depth-b.depth||b.level-a.level||a.id.localeCompare(b.id)).map(({id,pos,reason})=>({id,pos,reason}));
+ const above=blockers.filter(x=>x.reason==='Acima').length;
+ return {count:blockers.length,above,front:blockers.length-above,blockers};
+}
+
 function stackAbove(p,q){return slot(p)&&slot(q)&&p.slice(0,-1)===q.slice(0,-1)&&+q.slice(-1)>+p.slice(-1);}
 function stackDeparture(db,c,except=''){
  if(!c||c.loc!=='Pátio')return;
- must(!db.containers.some(x=>x.loc==='Pátio'&&x.id!==c.id&&stackAbove(c.pos,x.pos)),'Existem contêineres acima. Retire-os primeiro.');
- must(!db.requests.some(r=>wfActive(r)&&r.id!==except&&r.to.loc==='Pátio'&&stackAbove(c.pos,r.to.pos)),'Existe uma reserva acima desta posição.');
+ must(!removalEstimate(db.containers,c).count,'Existem contêineres bloqueando o acesso. Registre as remoções necessárias primeiro.');
+ must(!db.requests.some(r=>wfActive(r)&&r.id!==except&&r.to.loc==='Pátio'&&removalRelation(removalAddress(c.pos),removalAddress(r.to.pos))),'Existe um destino reservado na área de acesso ao contêiner.');
 }
 function stackArrival(db,c,except=''){
  if(c.loc!=='Pátio')return;
+ must(!db.requests.some(r=>r.id!==except&&r.status==='Em operação'&&r.stage==='Operador'&&r.from.loc==='Pátio'&&removalRelation(removalAddress(r.from.pos),removalAddress(c.pos))),'Destino interfere em uma retirada em execução.');
  const prefix=c.pos.slice(0,-1),level=+c.pos.slice(-1);
  for(let l=1;l<level;l++){
   const support=db.containers.find(x=>x.loc==='Pátio'&&x.pos===prefix+l&&x.id!==c.id);
@@ -223,7 +246,7 @@ function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.som
 function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
 function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&c.loc==='Pátio');}
 function wfStageAllowed(u,r){return u.role==='Administrador'||u.role===(r.stage==='Manobrista'?'Manobrista':'Operador');}
-function wfDestination(db,c,to,except=''){
+function wfDestination(db,c,to,except='',planning=false){
  must(to&&['Pátio','Doca'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
  must(!wfReserved(db,to,except),'Destino reservado por outra solicitação.');
  const n={...c,loc:to.loc,pos:to.loc==='Pátio'?to.pos:'',dock:to.loc==='Doca'?to.dock:''};
@@ -231,7 +254,7 @@ function wfDestination(db,c,to,except=''){
  must(!eq(wfPlace(c),wfPlace(n)),'O contêiner já está nesse local.');
  placement(db,n);
  must(!db.containers.some(x=>x.id!==c.id&&wfKey(x)&&wfKey(x)===wfKey(n)),'Posição ou doca ocupada.');
- stackDeparture(db,c,except);stackArrival(db,n,except);
+ if(!planning)stackDeparture(db,c,except);stackArrival(db,n,except);
  return n;
 }
 function guardDirect(db,e,changes){
@@ -259,9 +282,10 @@ function workflow(db,cmd,u){
   must(WF_PRIORITY.includes(cmd.priority)&&plain(cmd.note,500),'Informe a criticidade e uma observação válida.');
   const to=cmd.to;
   must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||c.loc==='Doca'&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
-  const n=wfDestination(db,c,to);
-  r={id:Utilities.getUuid(),containerId:c.id,from:wfPlace(c),to:wfPlace(n),priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:c.loc==='Doca'?'Manobrista':'Operador',status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:''};
-  action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority;
+  const n=wfDestination(db,c,to,'',true);
+  const estimate=removalEstimate(db.containers,c);
+  r={id:Utilities.getUuid(),containerId:c.id,from:wfPlace(c),to:wfPlace(n),priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:c.loc==='Doca'?'Manobrista':'Operador',status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
+  action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority+' · '+estimate.count+' remoções estimadas';
  }else{
   const previous=db.requests.find(x=>x.id===cmd.id);
   must(previous&&wfActive(previous),'Solicitação não está ativa.');
