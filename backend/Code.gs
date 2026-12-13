@@ -1,4 +1,4 @@
-/** Atlas YMS v1.9 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.11 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,7 +30,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.9',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.11',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
@@ -152,7 +152,7 @@ function doPost(e){
   if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==7)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==8)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
   let event,changes;if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
@@ -165,7 +165,7 @@ function doPost(e){
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,schema:7,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function readState(s){const db={version:1,schema:8,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
 function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
@@ -293,7 +293,7 @@ function registerYardEntry(db,e,changes,u){
 }
 
 function workflow(db,cmd,u){
- must(cmd&&['create','start','finish','cancel'].includes(cmd.kind),'Comando inválido.');
+ must(cmd&&['create','start','finish','cancel','release'].includes(cmd.kind),'Comando inválido.');
  const now=new Date().toISOString(),person=u.name+' ('+u.login+')';let r,c,changes=[],action,detail;
  if(cmd.kind==='create'){
   c=db.containers.find(x=>x.id===cmd.containerId);
@@ -311,7 +311,13 @@ function workflow(db,cmd,u){
   const previous=db.requests.find(x=>x.id===cmd.id);
   must(previous&&wfActive(previous),'Solicitação não está ativa.');
   r={...previous};c=db.containers.find(x=>x.id===r.containerId);must(c,'Contêiner não encontrado.');
-  if(cmd.kind==='cancel'){
+  if(cmd.kind==='release'){
+   must(r.status==='Em operação'&&wfStageAllowed(u,r)&&(r.assignedTo===u.login||u.role==='Administrador'),'Somente o responsável ou administrador pode cancelar a execução.');
+   const expected=r.handoverAt?{loc:'Área de transferência',pos:'',dock:''}:r.from;
+   must(eq(wfPlace(c),expected),'Localização alterada; confira a operação.');
+   r.status='Pendente';r.assignedTo='';r.assignee='';r.startedAt='';
+   action='Execução cancelada';detail=r.stage+' · Retorno à fila · '+wfLabel(expected)+' → '+wfLabel(r.to);
+  }else if(cmd.kind==='cancel'){
    must(r.status==='Pendente'&&!r.handoverAt&&(u.role==='Administrador'||u.role==='Solicitante'&&u.login===r.requestedBy),'Somente solicitação ainda não iniciada pode ser cancelada.');
    r.status='Cancelada';action='Solicitação cancelada';detail=wfLabel(r.from)+' → '+wfLabel(r.to);
   }else{
