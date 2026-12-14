@@ -1,6 +1,12 @@
-# Atlas YMS — v1.11
+# Atlas YMS — v1.12
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.12 — proteção de login e sessão
+- Login: bloqueio de colagem, arrastar e soltar texto e atalhos de colagem nos campos usuário/senha; autocomplete desativado como preferência do navegador (preenchimento automático e extensões não podem ser proibidos de forma confiável). Digitação normal preservada; senha limpa após erro. A restrição de colagem não é barreira de autenticação do servidor e pode dificultar o uso de gerenciadores de senhas.
+- Sessão: encerramento por 30 minutos sem interação humana no navegador, inclusive ao restaurar sessão da aba. Backend revoga sessões após 30 minutos sem chamadas autenticadas (timestamp atualizado com granularidade de 1 min); limite absoluto de 12 horas preservado. Atualização automática não conta como interação humana na interface. Sessões antigas válidas migram no primeiro uso. Tarefas ativas permanecem registradas e retornam ao usuário após novo login.
+- CSP limita carregamento de recursos e conexões aos domínios da API, bloqueia scripts externos, eval, objetos e submissões nativas; scripts/estilos inline ainda permitidos pela arquitetura existente. Política no-referrer e fetch sem cache. Não substitui hospedagem corporativa com cabeçalhos HTTP, autenticação gerenciada e MFA. Sem alteração do esquema 8, das senhas ou do diário.
+- Atualize Code.gs e implantação existente; recarregue o site. Homologue login, expiração e demais telas em navegador real.
 
 ## Atualização v1.11 — execução exclusiva e confirmação interna
 - Operador/manobrista com tarefa em execução vê apenas a própria tarefa na aba Operação, inclusive ao recarregar ou entrar novamente. Demais abas de consulta permanecem acessíveis; administradores e solicitantes do pátio mantêm visão da fila. Ao concluir ou cancelar execução, volta à fila por criticidade/FIFO.
