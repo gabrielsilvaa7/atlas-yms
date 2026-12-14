@@ -1,4 +1,4 @@
-/** Atlas YMS v1.11 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.12 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,11 +30,11 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.11',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.12',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
-const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000, LOGIN_MAX=5, LOCK_MS=15*60*1000;
+const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000, SESSION_IDLE_MS=30*60*1000, SESSION_TOUCH_MS=60*1000, LOGIN_MAX=5, LOCK_MS=15*60*1000;
 const SHA_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
 const SHA_IV=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
 function rotr(x,n){return (x>>>n)|(x<<(32-n));}
@@ -69,8 +69,14 @@ function allUsers(){const p=authProps().getProperties();return Object.keys(p).fi
 function publicUser(u){return {login:u.login,name:u.name,role:u.role,scope:u.role==='Solicitante'?(u.scope||'Doca'):'',active:u.active,mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
 function setPassword(u,password,temporary){u.salt=randomHex().slice(0,32);u.rounds=KDF_ROUNDS;u.hash=pbkdf2(password,u.salt,u.rounds);u.mustChange=temporary;u.sessionHash='';u.expires=0;u.failures=0;u.blockUntil=0;}
 function temporaryPassword(){return randomHex().slice(0,24);}
-function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.expires=Date.now()+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
-function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login);return u&&u.active&&!(u.blockUntil>Date.now())&&u.expires>Date.now()&&equalKey(digest(secret),u.sessionHash||'')?u:null;}
+function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.lastSeen=Date.now();u.expires=u.lastSeen+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
+function getSession(token){if(typeof token!=='string'||token.length>110)return null;const split=token.lastIndexOf('.');if(split<0)return null;const login=token.slice(0,split),secret=token.slice(split+1);if(!validLogin(login)||!/^[a-f0-9]{64}$/.test(secret))return null;const u=readUser(login),now=Date.now();
+ if(!u||u.login!==login||u.active!==true||!AUTH_ROLES.includes(u.role)||u.blockUntil>now||!Number.isFinite(u.expires)||u.expires<=now||!equalKey(digest(secret),u.sessionHash||''))return null;
+ // Existing valid sessions migrate on first use. The absolute 12-hour limit is unchanged.
+ const seen=Number.isFinite(u.lastSeen)&&u.lastSeen>0?u.lastSeen:now;
+ if(seen>now||now-seen>=SESSION_IDLE_MS){u.sessionHash='';u.expires=0;u.lastSeen=0;saveUser(u);return null;}
+ if(!u.lastSeen||now-seen>=SESSION_TOUCH_MS){u.lastSeen=now;saveUser(u);}
+ return u;}
 function badAuth(){return {ok:false,code:'AUTH',message:'Sessão inválida ou expirada. Entre novamente.'};}
 function adminRequired(u){return u.role==='Administrador'&&!u.mustChange;}
 function passwordValid(p){return safePasswordInput(p)&&p.length>=12&&p.trim().length>=12;}
@@ -142,7 +148,7 @@ function authAction(q,u){
 function doPost(e){
  let lock;try{
   const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>1500000)throw Error('Solicitação muito grande.');
-  const q=JSON.parse(raw);const p=authProps();if(raw.length>180000&&q?.action!=='planImport')throw Error('Solicitação muito grande.');
+  const q=JSON.parse(raw);if(!q||typeof q!=='object'||Array.isArray(q))return reply({ok:false,code:'ERROR',message:'Solicitação inválida.'});const p=authProps();if(raw.length>180000&&q?.action!=='planImport')throw Error('Solicitação muito grande.');
   if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser','read','commit','planRead','planImport'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
   lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
   if(q.action==='login')return reply(handleLogin(q));
@@ -252,7 +258,7 @@ function wfKey(p){return p.loc==='Pátio'?'P:'+p.pos:p.loc==='Doca'?'D:'+p.dock:
 function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
 function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
 function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&['Entrada','Pátio'].includes(c.loc));}
-function wfStageAllowed(u,r){return u.role==='Administrador'||u.role===(r.stage==='Manobrista'?'Manobrista':'Operador');}
+function wfStageAllowed(u,r){return ['Operador','Manobrista'].includes(r.stage)&&(u.role==='Administrador'||u.role===r.stage);}
 function wfDestination(db,c,to,except='',planning=false){
  must(to&&['Pátio','Doca'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
  must(!wfReserved(db,to,except),'Destino reservado por outra solicitação.');
