@@ -1,6 +1,12 @@
-# Atlas YMS — v1.14
+# Atlas YMS — v1.15
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.15 — correções por estorno
+- Administrador pode estornar cadastro, entrada com solicitação, edição, movimentação, transbordo, descarga, saída de doca/fábrica, conclusão de operação e check/solicitação pendente elegíveis. Ações em Movimentações > Histórico, Realizadas e Detalhes do contêiner.
+- Motivo obrigatório de 3 a 300 caracteres; confirmação explícita. Reconstrução do estado anterior pelo diário no servidor. Cadastro novo excluído da base operacional; registros de movimentação restauram estado anterior. Solicitação vinculada cancelada (check não físico retorna à etapa de check). Nova solicitação quando necessário.
+- Estorno acrescenta revisão auditável, sem apagar linhas originais; histórico marca estornado e CSV indica vínculos de revisão. Relatório Realizadas exclui movimentos estornados. Validação de revisões, eventos posteriores, execução ativa, reservas, endereços ocupados e empilhamento impede estornos inconsistentes. Corrija em ordem inversa por contêiner; não confirme se estado anterior não corresponde à realidade física.
+- Atualize Code.gs e implantação existente (esquema 10), sem setup. Homologue em ambiente real.
 
 ## Atualização v1.14 — alocação pelo mapa
 - Na fila do operador, a tarefa para Pátio oferece Selecionar posição no mapa em vez de lista suspensa. O Mapa do Pátio abre em modo de seleção com contêiner, origem, criticidade e posições elegíveis destacadas. Filtros por bloco e nível continuam disponíveis; inicia no nível 1, ambos os blocos.
