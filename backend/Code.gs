@@ -66,7 +66,7 @@ function validLogin(s){return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(s);}
 function readUser(login){const raw=authProps().getProperty(USER_PREFIX+login);return raw?JSON.parse(raw):null;}
 function saveUser(u){authProps().setProperty(USER_PREFIX+u.login,JSON.stringify(u));}
 function allUsers(){const p=authProps().getProperties();return Object.keys(p).filter(k=>k.startsWith(USER_PREFIX)).map(k=>JSON.parse(p[k]));}
-function publicUser(u){return {login:u.login,name:u.name,role:u.role,scope:u.role==='Solicitante'?(u.scope||'Doca'):'',active:u.active,mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
+function publicUser(u){return {login:u.login,name:u.name,role:u.role,scope:u.role==='Solicitante'?(u.scope||'Doca'):'',active:u.active&&AUTH_ROLES.includes(u.role),mustChange:!!u.mustChange,blockedUntil:u.blockUntil>Date.now()?u.blockUntil:0};}
 function setPassword(u,password,temporary){u.salt=randomHex().slice(0,32);u.rounds=KDF_ROUNDS;u.hash=pbkdf2(password,u.salt,u.rounds);u.mustChange=temporary;u.sessionHash='';u.expires=0;u.failures=0;u.blockUntil=0;}
 function temporaryPassword(){return randomHex().slice(0,24);}
 function issueSession(u){const secret=randomHex();u.sessionHash=digest(secret);u.lastSeen=Date.now();u.expires=u.lastSeen+SESSION_MS;saveUser(u);return {ok:true,session:u.login+'.'+secret,user:publicUser(u),expires:u.expires};}
@@ -137,6 +137,7 @@ function authAction(q,u){
  if(q.action==='resetUser'||q.action==='setUserActive'||q.action==='unlockUser'){
   const login=userLogin(q.login),v=validLogin(login)?readUser(login):null;
   if(!v||v.login===u.login)return {ok:false,code:'USER',message:'Use Minha conta para alterar sua senha. Não desative sua própria conta.'};
+  if(!AUTH_ROLES.includes(v.role))return {ok:false,code:'USER',message:'Perfil descontinuado. Cadastre uma conta com um perfil atual.'};
   if(q.action==='unlockUser'){v.failures=0;v.blockUntil=0;saveUser(v);return {ok:true,user:publicUser(v)};}
   if(q.action==='resetUser'){const password=temporaryPassword();setPassword(v,password,true);saveUser(v);return {ok:true,user:publicUser(v),temporaryPassword:password};}
   if(typeof q.active!=='boolean')return {ok:false,code:'USER',message:'Status inválido.'};
@@ -243,7 +244,7 @@ function stackDeparture(db,c,except=''){
 }
 function stackArrival(db,c,except=''){
  if(c.loc!=='Pátio')return;
- must(!db.requests.some(r=>r.id!==except&&r.status==='Em operação'&&r.stage==='Operador'&&r.from.loc==='Pátio'&&removalRelation(removalAddress(r.from.pos),removalAddress(c.pos))),'Destino interfere em uma retirada em execução.');
+ must(!db.requests.some(r=>r.id!==except&&(r.status==='Em operação'&&r.stage==='Operador'||wfActive(r)&&r.stage==='Revisão Pátio')&&r.from.loc==='Pátio'&&removalRelation(removalAddress(r.from.pos),removalAddress(c.pos))),'Destino interfere em uma retirada em execução.');
  const prefix=c.pos.slice(0,-1),level=+c.pos.slice(-1);
  for(let l=1;l<level;l++){
   const support=db.containers.find(x=>x.loc==='Pátio'&&x.pos===prefix+l&&x.id!==c.id);
@@ -253,7 +254,7 @@ function stackArrival(db,c,except=''){
 }
 function wfActive(r){return r.status==='Pendente'||r.status==='Em operação';}
 function wfPlace(c){return {loc:c.loc,pos:c.pos||'',dock:c.dock||''};}
-function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+p.pos:p.loc==='Doca'?' '+p.dock:'');}
+function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+(p.pos||'A definir pelo operador'):p.loc==='Doca'?' '+p.dock:'');}
 function wfKey(p){return p.loc==='Pátio'&&p.pos?'P:'+p.pos:p.loc==='Doca'&&p.dock?'D:'+p.dock:'';}
 function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
 function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
@@ -290,7 +291,7 @@ function guardDirect(db,e,changes){
 
 /* Cadastro e solicitação de armazenagem: uma única revisão, sem ocupação prematura. */
 
-function pendingStage(c,to){return c.loc==='Doca'?'Saída Doca':c.loc==='Área de transferência'||c.loc==='Pátio'&&to.loc!=='Pátio'?'Check Pátio':'Operador';}
+function pendingStage(c,to){return c.loc==='Doca'?'Saída Doca':c.loc==='Área de transferência'||to.loc==='Doca'||c.loc==='Pátio'&&to.loc!=='Pátio'?'Check Pátio':'Operador';}
 function unassigned(r){r.assignedTo='';r.assignee='';r.startedAt='';}
 function upgradeRequest(r,db){
  if(!wfActive(r)||r.flowVersion===2)return r;
