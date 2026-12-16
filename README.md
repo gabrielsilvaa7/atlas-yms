@@ -4,8 +4,8 @@ YMS com base oficial Google Sheets e API Apps Script.
 
 ## Atualização v1.13 — fluxo de checks e armazenagem
 - Solicitantes Pátio e Doca registram entrada e solicitam alocação; posição do Pátio definida exclusivamente pelo Operador ao iniciar a tarefa, reservada até conclusão; cancelamento da execução libera posição.
-- Pátio → Doca/Saída: check do solicitante do Pátio (ou administrador), seguido da execução pelo operador. Doca → Pátio/Saída: solicitante Doca declara retirada física, contêiner passa à Área de transferência, check Pátio confirma destino. Retorno ao pátio gera tarefa de armazenagem; saída da fábrica encerra após check. Movimentação externa direta não pode contornar Pátio/Doca.
-- Perfil Manobrista descontinuado; contas antigas sem acesso, histórico preservado. Solicitações antigas pendentes são interpretadas pelo novo fluxo; antigas em execução ficam em revisão exclusiva do administrador, que deve conferir a origem física antes de liberar. Não confirmar origem se já houve deslocamento.
+- Pátio → Doca/Saída (e Entrada → Doca): check do solicitante do Pátio (ou administrador), seguido da execução pelo operador. Doca → Pátio/Saída: solicitante Doca declara retirada física, contêiner passa à Área de transferência, check Pátio confirma destino. Retorno ao pátio gera tarefa de armazenagem; saída da fábrica encerra após check. Movimentação externa direta não pode contornar Pátio/Doca.
+- Perfil Manobrista descontinuado; contas antigas sem acesso, exibidas como perfil descontinuado, histórico preservado. Solicitações antigas pendentes são interpretadas pelo novo fluxo; antigas em execução ficam em revisão exclusiva do administrador, que deve conferir a origem física antes de liberar. Não confirmar origem se já houve deslocamento.
 - Atualize Code.gs e implantação existente (esquema 9); conclua operações em andamento antes de publicar, confira solicitações legadas e homologue. Sem setup; base e programação preservadas.
 
 ## Atualização v1.12 — proteção de login e sessão
