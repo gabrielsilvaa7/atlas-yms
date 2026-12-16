@@ -1,6 +1,11 @@
-# Atlas YMS — v1.13
+# Atlas YMS — v1.14
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.14 — alocação pelo mapa
+- Na fila do operador, a tarefa para Pátio oferece Selecionar posição no mapa em vez de lista suspensa. O Mapa do Pátio abre em modo de seleção com contêiner, origem, criticidade e posições elegíveis destacadas. Filtros por bloco e nível continuam disponíveis; inicia no nível 1, ambos os blocos.
+- Seleção de posição livre abre confirmação interna. Ao confirmar, a API existente reserva o endereço e inicia a operação na mesma gravação. Retorna à aba Operação com tarefa exclusiva. Cancelar a seleção não cria reserva; voltar à fila restaura filtros anteriores. Atualizações de dados invalidam opções indisponíveis.
+- Somente interface, backend v1.13/esquema 9 permanece. Homologue no navegador real.
 
 ## Atualização v1.13 — fluxo de checks e armazenagem
 - Solicitantes Pátio e Doca registram entrada e solicitam alocação; posição do Pátio definida exclusivamente pelo Operador ao iniciar a tarefa, reservada até conclusão; cancelamento da execução libera posição.
