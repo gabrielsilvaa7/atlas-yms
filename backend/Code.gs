@@ -1,4 +1,4 @@
-/** Atlas YMS v1.12 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.13 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -30,10 +30,10 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.12',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.13',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
-const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante','Manobrista'];
+const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante'];
 const KDF_ROUNDS=600000, SESSION_MS=12*60*60*1000, SESSION_IDLE_MS=30*60*1000, SESSION_TOUCH_MS=60*1000, LOGIN_MAX=5, LOCK_MS=15*60*1000;
 const SHA_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
 const SHA_IV=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
@@ -96,7 +96,7 @@ function handleLogin(q){
  if(!validLogin(login)||!safePasswordInput(password)||!password)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
  if(!authThrottle())return {ok:false,code:'RATE',message:'Muitas tentativas. Tente novamente em um minuto.'};
  const u=readUser(login);
- if(!u||!u.active)return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
+ if(!u||!u.active||!AUTH_ROLES.includes(u.role))return {ok:false,code:'LOGIN',message:'Usuário ou senha inválidos.'};
  if(u.blockUntil>Date.now())return blockedResult(u);
  if(!verifyPassword(u,password))return failedPassword(u,'LOGIN');
  u.failures=0;u.blockUntil=0;return issueSession(u);
@@ -158,10 +158,10 @@ function doPost(e){
   if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
   const state=readState(sheet);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==8)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==9)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
-  let event,changes;if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
+  let event,changes;if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u)||q.event.action==='Cadastro'&&canRegisterEntry(u)&&Array.isArray(q.changes)&&q.changes.length===1&&['Entrada','Doca'].includes(q.changes[0]?.loc),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;
   const ej=JSON.stringify(event),cj=JSON.stringify(changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
   const rev=state.revision+1;
   const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
@@ -171,7 +171,7 @@ function doPost(e){
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
-function readState(s){const db={version:1,schema:8,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}return {revision:count,db};}
+function readState(s){const db={version:1,schema:9,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=s.getLastRow()-1;if(count<=0)return {revision:0,db};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');apply(db,JSON.parse(r[7]),JSON.parse(r[6]));}db.requests=db.requests.map(r=>upgradeRequest(r,db));return {revision:count,db};}
 function apply(db,changes,event){if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
@@ -254,13 +254,15 @@ function stackArrival(db,c,except=''){
 function wfActive(r){return r.status==='Pendente'||r.status==='Em operação';}
 function wfPlace(c){return {loc:c.loc,pos:c.pos||'',dock:c.dock||''};}
 function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+p.pos:p.loc==='Doca'?' '+p.dock:'');}
-function wfKey(p){return p.loc==='Pátio'?'P:'+p.pos:p.loc==='Doca'?'D:'+p.dock:'';}
+function wfKey(p){return p.loc==='Pátio'&&p.pos?'P:'+p.pos:p.loc==='Doca'&&p.dock?'D:'+p.dock:'';}
 function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
 function wfSourceBusy(db,id,except=''){return db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
-function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'||u.scope==='Pátio'&&['Entrada','Pátio'].includes(c.loc));}
-function wfStageAllowed(u,r){return ['Operador','Manobrista'].includes(r.stage)&&(u.role==='Administrador'||u.role===r.stage);}
+function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'?u.scope==='Doca':['Entrada','Pátio'].includes(c.loc)||c.loc==='Área de transferência'&&u.scope==='Pátio');}
+function canRegisterEntry(u){return u.role==='Administrador'||u.role==='Solicitante';}
+function canDockExit(u){return u.role==='Administrador'||u.role==='Solicitante'&&u.scope==='Doca';}
+function wfStageAllowed(u,r){return r.stage==='Operador'&&u.role==='Operador';}
 function wfDestination(db,c,to,except='',planning=false){
- must(to&&['Pátio','Doca'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
+ must(to&&['Pátio','Doca','Saída'].includes(to.loc)&&txt(to.pos,10)&&txt(to.dock,1),'Destino inválido.');
  must(!wfReserved(db,to,except),'Destino reservado por outra solicitação.');
  const n={...c,loc:to.loc,pos:to.loc==='Pátio'?to.pos:'',dock:to.loc==='Doca'?to.dock:''};
  must(validContainer(db,n),'Endereço ou doca inválida.');
@@ -281,76 +283,96 @@ function guardDirect(db,e,changes){
    const old=db.containers.find(x=>x.id===c.id);
    must(old&&old.loc!=='Área de transferência'&&c.loc!=='Área de transferência','Use a fila de operação.');
    stackDeparture(db,old);stackArrival(db,c);
-   must(!(old.loc==='Entrada'&&c.loc==='Pátio')&&!(['Pátio','Doca'].includes(old.loc)&&['Pátio','Doca'].includes(c.loc)),'Solicite a movimentação pela aba Solicitações.');
+   must(!['Pátio','Doca'].includes(old.loc)&&!['Pátio','Doca'].includes(c.loc),'Solicite a movimentação pela aba Solicitações.');
   }
  }
 }
 
 /* Cadastro e solicitação de armazenagem: uma única revisão, sem ocupação prematura. */
+
+function pendingStage(c,to){return c.loc==='Doca'?'Saída Doca':c.loc==='Área de transferência'||c.loc==='Pátio'&&to.loc!=='Pátio'?'Check Pátio':'Operador';}
+function unassigned(r){r.assignedTo='';r.assignee='';r.startedAt='';}
+function upgradeRequest(r,db){
+ if(!wfActive(r)||r.flowVersion===2)return r;
+ const c=db.containers.find(x=>x.id===r.containerId);if(!c)return r;
+ const next={...r,flowVersion:2,legacy:true,to:{...r.to}};
+ if(r.status==='Em operação'){next.stage='Revisão Pátio';next.status='Pendente';next.legacyExecution={stage:r.stage,assignedTo:r.assignedTo,assignee:r.assignee,startedAt:r.startedAt};unassigned(next);return next;}
+ if(next.to.loc==='Pátio')next.to.pos='';
+ next.stage=pendingStage(c,next.to);unassigned(next);return next;
+}
 function registerYardEntry(db,e,changes,u){
- must(canManageOperations(u),'Perfil sem permissão para registrar entrada.');
- must(Array.isArray(changes)&&changes.length===1&&changes[0]&&changes[0].loc==='Entrada','O novo contêiner deve aguardar na Entrada.');
- const c=changes[0];must(e.to&&e.to.loc==='Pátio'&&slot(e.to.pos)&&e.to.dock==='','Informe uma posição válida no pátio.');
+ must(canRegisterEntry(u),'Perfil sem permissão para registrar entrada.');
+ must(Array.isArray(changes)&&changes.length===1&&changes[0]?.loc==='Entrada','O novo contêiner deve aguardar na Entrada.');
+ const c=changes[0];must(e.to&&e.to.loc==='Pátio'&&e.to.pos===''&&e.to.dock==='','A posição será definida pelo operador.');
  const cadastro=validateOperation(db,{...e,action:'Cadastro',detail:'Entrada',user:u.name+' ('+u.login+')'},changes);
  const staged={...db,containers:db.containers.concat(c)};
- const result=workflow(staged,{kind:'create',containerId:c.id,to:{loc:'Pátio',pos:e.to.pos,dock:''},priority:e.priority||'Normal',note:''},u);
- const r=result.event.request;
- return {changes,event:{...cadastro,action:'Entrada com solicitação',detail:'Entrada → '+wfLabel(r.to)+' · Aguardando operador · '+r.id,request:r}};
+ const result=workflow(staged,{kind:'create',containerId:c.id,to:{loc:'Pátio',pos:'',dock:''},priority:e.priority||'Normal',note:''},u);
+ return {changes,event:{...cadastro,action:'Entrada com solicitação',detail:'Entrada → Pátio · Aguardando alocação · '+result.event.request.id,request:result.event.request}};
 }
-
 function workflow(db,cmd,u){
- must(cmd&&['create','start','finish','cancel','release'].includes(cmd.kind),'Comando inválido.');
+ must(cmd&&['create','start','finish','cancel','release','check','dockExit','reconcile'].includes(cmd.kind),'Comando inválido.');
  const now=new Date().toISOString(),person=u.name+' ('+u.login+')';let r,c,changes=[],action,detail;
+ const yardCheck=canManageOperations(u);
+ function transferOut(){
+  must(c.loc==='Doca'&&canDockExit(u),'Saída da doca exclusiva do solicitante da doca ou administrador.');
+  const n={...c,loc:'Área de transferência',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');
+  changes=[n];r.handoverAt=now;r.dockExitBy=person;r.stage='Check Pátio';r.status='Pendente';unassigned(r);
+  action='Saída de doca registrada';detail=wfLabel(wfPlace(c))+' → Área de transferência · Destino: '+wfLabel(r.to);
+ }
  if(cmd.kind==='create'){
   c=db.containers.find(x=>x.id===cmd.containerId);
-  must(c&&['Entrada','Pátio','Doca'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
+  must(c&&['Entrada','Pátio','Doca','Área de transferência'].includes(c.loc)&&wfCanRequest(u,c),'Você não pode solicitar este contêiner.');
   must(!wfSourceBusy(db,c.id),'Já existe uma solicitação ativa para este contêiner.');
   must(WF_PRIORITY.includes(cmd.priority)&&plain(cmd.note,500),'Informe a criticidade e uma observação válida.');
   const to=cmd.to;
-  must(to&&(c.loc==='Pátio'&&['Pátio','Doca'].includes(to.loc)||['Entrada','Doca'].includes(c.loc)&&to.loc==='Pátio'),'Fluxo de movimentação inválido.');
-  const n=wfDestination(db,c,to,'',true);
+  const allowed=c.loc==='Doca'||c.loc==='Área de transferência'?['Pátio','Saída']:c.loc==='Entrada'?['Pátio','Doca']:['Pátio','Doca','Saída'];
+  must(to&&allowed.includes(to.loc)&&to.pos===''&&(to.loc==='Doca'?['1','2','3','4','5','6'].includes(to.dock):to.dock===''),'Destino inválido; a posição será escolhida pelo operador.');
+  if(to.loc==='Doca')wfDestination(db,c,to,'',true);
   const estimate=removalEstimate(db.containers,c);
-  if(n.loc==='Pátio')must(!estimate.blockers.some(b=>removalRelation(removalAddress(b.pos),removalAddress(n.pos))),'Escolha um destino fora da área de acesso dos bloqueadores.');
-  r={id:Utilities.getUuid(),containerId:c.id,from:wfPlace(c),to:wfPlace(n),priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:c.loc==='Doca'?'Manobrista':'Operador',status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
+  r={id:Utilities.getUuid(),flowVersion:2,containerId:c.id,from:wfPlace(c),to:{loc:to.loc,pos:'',dock:to.dock},priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:pendingStage(c,to),status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
   action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority+' · '+estimate.count+' remoções estimadas';
+  if(c.loc==='Doca')transferOut();
  }else{
   const previous=db.requests.find(x=>x.id===cmd.id);
   must(previous&&wfActive(previous),'Solicitação não está ativa.');
-  r={...previous};c=db.containers.find(x=>x.id===r.containerId);must(c,'Contêiner não encontrado.');
-  if(cmd.kind==='release'){
-   must(r.status==='Em operação'&&wfStageAllowed(u,r)&&(r.assignedTo===u.login||u.role==='Administrador'),'Somente o responsável ou administrador pode cancelar a execução.');
-   const expected=r.handoverAt?{loc:'Área de transferência',pos:'',dock:''}:r.from;
-   must(eq(wfPlace(c),expected),'Localização alterada; confira a operação.');
-   r.status='Pendente';r.assignedTo='';r.assignee='';r.startedAt='';
-   action='Execução cancelada';detail=r.stage+' · Retorno à fila · '+wfLabel(expected)+' → '+wfLabel(r.to);
+  r={...previous,to:{...previous.to}};c=db.containers.find(x=>x.id===r.containerId);must(c,'Contêiner não encontrado.');
+  const expected=r.handoverAt?{loc:'Área de transferência',pos:'',dock:''}:r.from;
+  must(eq(wfPlace(c),expected),'Localização alterada; confira a operação.');
+  if(cmd.kind==='reconcile'){
+   must(u.role==='Administrador'&&r.stage==='Revisão Pátio','Revisão exclusiva do administrador.');
+   if(r.to.loc==='Pátio')r.to.pos='';r.stage=pendingStage(c,r.to);unassigned(r);
+   r.reviewedAt=now;r.reviewedBy=person;action='Execução anterior revisada';detail='Local de origem confirmado · '+wfLabel(expected);
+  }else if(cmd.kind==='dockExit'){
+   must(r.status==='Pendente'&&r.stage==='Saída Doca','Saída da doca indisponível.');transferOut();
+  }else if(cmd.kind==='check'){
+   must(yardCheck&&r.status==='Pendente'&&r.stage==='Check Pátio','Check exclusivo do solicitante do pátio ou administrador.');
+   r.checkedAt=now;r.checkedBy=person;
+   if(r.to.loc==='Saída'&&c.loc==='Área de transferência'){
+    const n={...c,loc:'Saída',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');changes=[n];r.status='Concluída';r.completedAt=now;action='Saída da fábrica confirmada';detail=wfLabel(expected)+' → Saída';
+   }else{if(r.to.loc==='Doca')wfDestination(db,c,r.to,r.id,true);r.stage='Operador';action='Check Pátio confirmado';detail=wfLabel(expected)+' → '+wfLabel(r.to);}
+  }else if(cmd.kind==='release'){
+   must(r.status==='Em operação'&&r.stage==='Operador'&&(u.role==='Administrador'||u.role==='Operador'&&r.assignedTo===u.login),'Somente o responsável ou administrador pode cancelar a execução.');
+   r.status='Pendente';unassigned(r);if(r.to.loc==='Pátio')r.to.pos='';
+   action='Execução cancelada';detail='Retorno à fila · '+wfLabel(expected)+' → '+wfLabel(r.to);
   }else if(cmd.kind==='cancel'){
-   must(r.status==='Pendente'&&!r.handoverAt&&(u.role==='Administrador'||u.role==='Solicitante'&&u.login===r.requestedBy),'Somente solicitação ainda não iniciada pode ser cancelada.');
+   must(r.status==='Pendente'&&r.stage!=='Revisão Pátio'&&!r.handoverAt&&c.loc!=='Área de transferência'&&(u.role==='Administrador'||u.role==='Solicitante'&&u.login===r.requestedBy),'Solicitação não pode ser cancelada após saída da doca.');
    r.status='Cancelada';action='Solicitação cancelada';detail=wfLabel(r.from)+' → '+wfLabel(r.to);
   }else{
-   must(wfStageAllowed(u,r),'Perfil não autorizado para esta etapa.');
-   const expected=r.handoverAt?{loc:'Área de transferência',pos:'',dock:''}:r.from;
-   must(eq(wfPlace(c),expected),'Localização alterada; confira a operação.');
+   must(wfStageAllowed(u,r),'Somente o operador pode executar esta etapa.');
    if(cmd.kind==='start'){
     must(r.status==='Pendente','Operação já iniciada.');
     must(!db.requests.some(x=>wfActive(x)&&x.status==='Em operação'&&x.assignedTo===u.login),'Conclua sua operação atual antes de iniciar outra.');
-    wfDestination(db,c,r.to,r.id);
-    r.status='Em operação';r.assignedTo=u.login;r.assignee=person;r.startedAt=now;action='Operação iniciada';detail=r.stage+' · '+wfLabel(r.from)+' → '+wfLabel(r.to);
+    if(r.to.loc==='Pátio'){must(slot(cmd.pos),'Selecione a posição de armazenagem.');r.to.pos=cmd.pos;}
+    wfDestination(db,c,r.to,r.id);r.status='Em operação';r.assignedTo=u.login;r.assignee=person;r.startedAt=now;r.allocatedBy=r.to.loc==='Pátio'?person:'';action='Operação iniciada';detail=wfLabel(expected)+' → '+wfLabel(r.to);
    }else{
-    must(r.status==='Em operação'&&(r.assignedTo===u.login||u.role==='Administrador'),'Somente o responsável ou administrador pode concluir.');
-    const final=wfDestination(db,c,r.to,r.id);
-    if(r.stage==='Manobrista'){
-     const n={...c,loc:'Área de transferência',pos:'',dock:''};must(validContainer(db,n),'Transferência inválida.');
-     changes=[n];r.handoverAt=now;r.stage='Operador';r.status='Pendente';r.assignedTo='';r.assignee='';r.startedAt='';action='Etapa manobrista concluída';detail='Doca '+r.from.dock+' → Área de transferência';
-    }else{
-     changes=[final];r.status='Concluída';r.completedAt=now;action='Solicitação concluída';detail=wfLabel(wfPlace(c))+' → '+wfLabel(r.to);
-    }
+    must(cmd.kind==='finish'&&r.status==='Em operação'&&r.assignedTo===u.login,'Somente o operador responsável pode concluir.');
+    const final=wfDestination(db,c,r.to,r.id);changes=[final];r.status='Concluída';r.completedAt=now;action='Solicitação concluída';detail=wfLabel(expected)+' → '+wfLabel(r.to);
    }
   }
   r.updatedAt=now;
  }
  return {event:{time:now,action,ids:[r.containerId],detail:detail+' · '+r.id,user:person,cargo:[],request:r},changes};
 }
-
 
 /* Programação: independent append-only snapshots, one atomic row per import.
    No changes to container journal, requests, locations or user credentials. */
