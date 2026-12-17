@@ -1,4 +1,4 @@
-/** Atlas YMS v1.19 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.20 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -40,7 +40,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.19',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.20',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante'];
@@ -168,9 +168,9 @@ function doPost(e){
   if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
   if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
   const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
-  if(q.action==='commit'&&q.schema!==14)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.action==='commit'&&q.schema!==15)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   const state=ensureYardRenumbered(sheet,readState(sheet),u);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==14)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
+  if(q.schema!==15)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
   if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
   if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
   let event,changes;if(q.event.action==='Exclusão de tipo'){changes=q.changes;event=validateDeleteType(state.db,q.event,changes,u);}else if(q.event.action==='Estorno'){const result=reverseRecord(sheet,state.db,q.event.command,u);event=result.event;changes=result.changes;}else if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u)||q.event.action==='Cadastro'&&canRegisterEntry(u)&&Array.isArray(q.changes)&&q.changes.length===1&&['Entrada','Doca'].includes(q.changes[0]?.loc),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;event.revision=state.revision+1;
@@ -209,7 +209,7 @@ function ensureYardRenumbered(sheet,state,u){
  return {revision:rev,db,renumbered:true};
 }
 
-function readState(s,limit=null){const db={version:1,schema:14,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=limit===null?s.getLastRow()-1:limit;if(count<=0)return {revision:0,db,renumbered:false};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');const event=JSON.parse(r[6]);event.revision=i+1;apply(db,JSON.parse(r[7]),event);}const renumbered=db.events.some(e=>e.action===YARD_RENUMBER_ACTION&&e.layoutVersion===2);if(!renumbered&&limit!==null)renumberSnapshot(db);db.requests=db.requests.map(r=>upgradeRequest(r,db));return {revision:count,db,renumbered};}
+function readState(s,limit=null){const db={version:1,schema:15,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=limit===null?s.getLastRow()-1:limit;if(count<=0)return {revision:0,db,renumbered:false};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');const event=JSON.parse(r[6]);event.revision=i+1;apply(db,JSON.parse(r[7]),event);}const renumbered=db.events.some(e=>e.action===YARD_RENUMBER_ACTION&&e.layoutVersion===2);if(!renumbered&&limit!==null)renumberSnapshot(db);db.requests=db.requests.map(r=>upgradeRequest(r,db));return {revision:count,db,renumbered};}
 function apply(db,changes,event){if(event.action===YARD_RENUMBER_ACTION){must(event.layoutVersion===2&&!db.events.some(e=>e.action===YARD_RENUMBER_ACTION),'Renumeração histórica inconsistente.');renumberSnapshot(db);}if(event.action==='Estorno'){const original=db.events.find(e=>e.revision===event.reversalOf);must(original&&!original.reversedBy,'Estorno histórico inconsistente.');original.reversedBy=event.revision;const removed=new Set(event.removedIds||[]);db.containers=db.containers.filter(c=>!removed.has(c.id));}if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.action==='Exclusão de tipo'){db.types=db.types.filter(t=>t.name!==event.typeName);}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
 function must(ok,msg){if(!ok)throw Error(msg);}
@@ -314,7 +314,7 @@ function wfLabel(p){return p.loc+(p.loc==='Pátio'?' · '+(p.pos||'A definir pel
 function wfKey(p){return p.loc==='Pátio'&&p.pos?'P:'+p.pos:p.loc==='Doca'&&p.dock?'D:'+p.dock:'';}
 function wfReserved(db,p,except=''){const k=wfKey(p);return !!k&&db.requests.some(r=>wfActive(r)&&r.id!==except&&wfKey(r.to)===k);}
 function wfSourceBusy(db,id,except=''){return removalLock(db,id,except)||db.requests.some(r=>wfActive(r)&&r.id!==except&&r.containerId===id);}
-function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'?u.scope==='Doca':['Entrada','Pátio'].includes(c.loc)||c.loc==='Área de transferência'&&u.scope==='Pátio');}
+function wfCanRequest(u,c){return u.role==='Administrador'||u.role==='Solicitante'&&(c.loc==='Doca'?u.scope==='Doca':['Entrada','Pátio'].includes(c.loc)||c.loc==='Área de transferência'&&u.scope==='Doca');}
 function canRegisterEntry(u){return u.role==='Administrador'||u.role==='Solicitante';}
 function canDockExit(u){return u.role==='Administrador'||u.role==='Solicitante'&&u.scope==='Doca';}
 function wfStageAllowed(u,r){return r.stage==='Operador'&&u.role==='Operador';}
@@ -347,15 +347,16 @@ function guardDirect(db,e,changes){
 
 /* Cadastro e solicitação de armazenagem: uma única revisão, sem ocupação prematura. */
 
-function pendingStage(c,to){return c.loc==='Doca'?'Saída Doca':c.loc==='Área de transferência'||to.loc==='Doca'||c.loc==='Pátio'&&to.loc!=='Pátio'?'Check Pátio':'Operador';}
+function pendingStage(c,to){return c.loc==='Doca'?'Saída Doca':c.loc==='Área de transferência'?'Entrada Pátio':'Operador';}
 function unassigned(r){r.assignedTo='';r.assignee='';r.startedAt='';}
 function upgradeRequest(r,db){
- if(!wfActive(r)||r.flowVersion===2)return r;
+ if(!wfActive(r)||r.flowVersion===3)return r;
  const c=db.containers.find(x=>x.id===r.containerId);if(!c)return r;
- const next={...r,flowVersion:2,legacy:true,to:{...r.to}};
- if(r.status==='Em operação'){next.stage='Revisão Pátio';next.status='Pendente';next.legacyExecution={stage:r.stage,assignedTo:r.assignedTo,assignee:r.assignee,startedAt:r.startedAt};unassigned(next);return next;}
+ const next={...r,flowVersion:3,legacy:true,to:{...r.to}};
+ if(r.status==='Em operação'&&r.flowVersion===2&&r.stage==='Operador')return next;
+ if(r.status==='Em operação'||r.stage==='Revisão Pátio'){next.stage='Revisão Pátio';next.status='Pendente';next.legacyExecution=r.legacyExecution||{stage:r.stage,assignedTo:r.assignedTo,assignee:r.assignee,startedAt:r.startedAt};unassigned(next);return next;}
  if(next.to.loc==='Pátio')next.to.pos='';
- next.stage=pendingStage(c,next.to);unassigned(next);return next;
+ next.stage=c.loc==='Área de transferência'?(next.to.loc==='Saída'?'Saída Fábrica':'Entrada Pátio'):pendingStage(c,next.to);unassigned(next);return next;
 }
 function registerYardEntry(db,e,changes,u){
  must(canRegisterEntry(u),'Perfil sem permissão para registrar entrada.');
@@ -419,13 +420,13 @@ function finishWithRemovals(db,c,r,cmd){
 }
 
 function workflow(db,cmd,u){
- must(cmd&&['create','start','finish','cancel','release','check','dockExit','reconcile'].includes(cmd.kind),'Comando inválido.');
+ must(cmd&&['create','start','finish','cancel','release','check','dockExit','dockReceive','yardEntry','factoryExit','reconcile'].includes(cmd.kind),'Comando inválido.');
  const now=new Date().toISOString(),person=u.name+' ('+u.login+')';let r,c,changes=[],action,detail;
  const yardCheck=canManageOperations(u);
  function transferOut(){
   must(c.loc==='Doca'&&canDockExit(u),'Saída da doca exclusiva do solicitante da doca ou administrador.');
   const n={...c,loc:'Área de transferência',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');
-  changes=[n];r.handoverAt=now;r.dockExitBy=person;r.stage='Check Pátio';r.status='Pendente';unassigned(r);
+  changes=[n];r.handoverAt=now;r.dockExitBy=person;r.stage=r.to.loc==='Saída'?'Saída Fábrica':'Entrada Pátio';r.status='Pendente';unassigned(r);
   action='Saída de doca registrada';detail=wfLabel(wfPlace(c))+' → Área de transferência · Destino: '+wfLabel(r.to);
  }
  if(cmd.kind==='create'){
@@ -438,9 +439,9 @@ function workflow(db,cmd,u){
   must(to&&allowed.includes(to.loc)&&to.pos===''&&(to.loc==='Doca'?['1','2','3','4','5','6'].includes(to.dock):to.dock===''),'Destino inválido; a posição será escolhida pelo operador.');
   if(to.loc==='Doca')wfDestination(db,c,to,'',true);
   const estimate=removalEstimate(db.containers,c);
-  r={id:Utilities.getUuid(),flowVersion:2,containerId:c.id,from:wfPlace(c),to:{loc:to.loc,pos:'',dock:to.dock},priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:pendingStage(c,to),status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
+  r={id:Utilities.getUuid(),flowVersion:3,containerId:c.id,from:wfPlace(c),to:{loc:to.loc,pos:'',dock:to.dock},priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:pendingStage(c,to),status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};
   action='Solicitação criada';detail=wfLabel(r.from)+' → '+wfLabel(r.to)+' · '+r.priority+' · '+estimate.count+' remoções estimadas';
-  if(c.loc==='Doca')transferOut();
+  // A dock request does not itself confirm physical departure.
  }else{
   const previous=db.requests.find(x=>x.id===cmd.id);
   must(previous&&wfActive(previous),'Solicitação não está ativa.');
@@ -454,11 +455,19 @@ function workflow(db,cmd,u){
   }else if(cmd.kind==='dockExit'){
    must(r.status==='Pendente'&&r.stage==='Saída Doca','Saída da doca indisponível.');transferOut();
   }else if(cmd.kind==='check'){
-   must(yardCheck&&r.status==='Pendente'&&r.stage==='Check Pátio','Check exclusivo do solicitante do pátio ou administrador.');
+   must(yardCheck&&r.status==='Pendente'&&r.stage==='Check Pátio'&&r.operatorFinishedAt,'Check de saída somente após conclusão do operador.');
    r.checkedAt=now;r.checkedBy=person;
-   if(r.to.loc==='Saída'&&c.loc==='Área de transferência'){
-    const n={...c,loc:'Saída',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');changes=[n];r.status='Concluída';r.completedAt=now;action='Saída da fábrica confirmada';detail=wfLabel(expected)+' → Saída';
-   }else{if(r.to.loc==='Doca')wfDestination(db,c,r.to,r.id,true);r.stage='Operador';action='Check Pátio confirmado';detail=wfLabel(expected)+' → '+wfLabel(r.to);}
+   if(r.to.loc==='Doca'){r.stage='Recebimento Doca';action='Saída do pátio confirmada';detail='Saída do pátio confirmada · '+wfLabel(r.to);}
+   else{const n={...c,loc:'Saída',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');changes=[n];r.status='Concluída';r.completedAt=now;action='Saída da fábrica confirmada';detail=wfLabel(expected)+' → Saída';}
+  }else if(cmd.kind==='dockReceive'){
+   must(canDockExit(u)&&r.status==='Pendente'&&r.stage==='Recebimento Doca'&&r.to.loc==='Doca','Recebimento exclusivo do solicitante da doca.');
+   const n=wfDestination(db,c,r.to,r.id,true);changes=[n];r.receivedAt=now;r.receivedBy=person;r.status='Concluída';r.completedAt=now;action='Recebimento na doca confirmado';detail=wfLabel(expected)+' → '+wfLabel(r.to);
+  }else if(cmd.kind==='yardEntry'){
+   must(canDockExit(u)&&r.status==='Pendente'&&r.stage==='Entrada Pátio'&&r.to.loc==='Pátio','Entrada exclusiva do solicitante da doca.');
+   r.yardEntryAt=now;r.yardEntryBy=person;r.stage='Operador';action='Entrada no pátio confirmada';detail='Entrada confirmada · aguardando armazenagem';
+  }else if(cmd.kind==='factoryExit'){
+   must(canDockExit(u)&&r.status==='Pendente'&&r.stage==='Saída Fábrica'&&r.to.loc==='Saída','Confirmação exclusiva do solicitante da doca.');
+   const n={...c,loc:'Saída',pos:'',dock:''};must(validContainer(db,n),'Saída inválida.');changes=[n];r.status='Concluída';r.completedAt=now;r.receivedAt=now;r.receivedBy=person;action='Saída da fábrica confirmada';detail=wfLabel(expected)+' → Saída';
   }else if(cmd.kind==='release'){
    must(r.status==='Em operação'&&r.stage==='Operador'&&(u.role==='Administrador'||u.role==='Operador'&&r.assignedTo===u.login),'Somente o responsável ou administrador pode cancelar a execução.');
    must(!(r.removalPlan||[]).length||cmd.restored===true,'Confirme que todos os removidos retornaram aos endereços originais.');r.removalPlan=[];r.status='Pendente';unassigned(r);if(r.to.loc==='Pátio')r.to.pos='';
@@ -475,7 +484,10 @@ function workflow(db,cmd,u){
     r.removalPlan=checkRemovalStart(db,c,r);wfDestination(db,c,r.to,r.id,true);r.status='Em operação';r.assignedTo=u.login;r.assignee=person;r.startedAt=now;r.allocatedBy=r.to.loc==='Pátio'?person:'';action='Operação iniciada';detail=wfLabel(expected)+' → '+wfLabel(r.to);
    }else{
     must(cmd.kind==='finish'&&r.status==='Em operação'&&r.assignedTo===u.login,'Somente o operador responsável pode concluir.');
-    changes=finishWithRemovals(db,c,r,cmd);r.status='Concluída';r.completedAt=now;action='Solicitação concluída';detail=wfLabel(expected)+' → '+wfLabel(r.to);
+    changes=finishWithRemovals(db,c,r,cmd);r.operatorFinishedAt=now;r.operatorFinishedBy=person;
+    if(r.to.loc==='Doca'||r.to.loc==='Saída'){
+     changes[0]={...changes[0],loc:'Área de transferência',pos:'',dock:''};r.handoverAt=now;r.status='Pendente';r.stage=c.loc==='Pátio'?'Check Pátio':r.to.loc==='Doca'?'Recebimento Doca':'Saída Fábrica';unassigned(r);action='Retirada pelo operador concluída';detail=wfLabel(expected)+' → Área de transferência · Destino: '+wfLabel(r.to);
+    }else{r.status='Concluída';r.completedAt=now;action='Solicitação concluída';detail=wfLabel(expected)+' → '+wfLabel(r.to);}
    }
   }
   r.updatedAt=now;
@@ -485,7 +497,7 @@ function workflow(db,cmd,u){
 
 
 /* Estorno append-only: server reconstructs prior state, never trusts client snapshots. */
-const REVERSIBLE_ACTIONS=['Cadastro','Edição','Entrada com solicitação','Movimentação','Transbordo','Descarga','Saída de doca registrada','Saída da fábrica confirmada','Solicitação concluída','Etapa manobrista concluída','Check Pátio confirmado','Solicitação criada'];
+const REVERSIBLE_ACTIONS=['Cadastro','Edição','Entrada com solicitação','Movimentação','Transbordo','Descarga','Saída de doca registrada','Saída da fábrica confirmada','Solicitação concluída','Etapa manobrista concluída','Check Pátio confirmado','Solicitação criada','Retirada pelo operador concluída','Saída do pátio confirmada','Recebimento na doca confirmado','Entrada no pátio confirmada'];
 function reversalRelevant(e,requests){
  if(e.reversedBy||e.action==='Estorno'||e.action===YARD_RENUMBER_ACTION||['Operação iniciada','Execução cancelada','Solicitação cancelada'].includes(e.action))return false;
  if(['Solicitação criada','Check Pátio confirmado','Execução anterior revisada'].includes(e.action)&&e.request&&requests.some(r=>r.id===e.request.id&&r.status==='Cancelada'))return false;
@@ -512,9 +524,9 @@ function reverseRecord(sheet,db,cmd,u){
  let request;
  if(rid){
   const actual=db.requests.find(r=>r.id===rid);must(actual,'Solicitação original não encontrada.');
-  if(e.action==='Check Pátio confirmado'){
+  if(['Check Pátio confirmado','Saída do pátio confirmada','Recebimento na doca confirmado','Entrada no pátio confirmada'].includes(e.action)){
    const previous=before.requests.find(r=>r.id===rid);
-   must(previous&&previous.status==='Pendente'&&previous.stage==='Check Pátio','Check anterior não pode ser restaurado.');
+   must(previous&&previous.status==='Pendente','Etapa anterior não pode ser restaurada.');
    request={...previous,to:{...previous.to},updatedAt:now};unassigned(request);
   }else{
    request={...actual,status:'Cancelada',updatedAt:now,cancelledBy:person,cancelledAt:now,cancelReason:'Estorno da revisão '+e.revision};unassigned(request);
