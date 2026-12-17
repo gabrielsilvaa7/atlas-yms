@@ -1,6 +1,11 @@
-# Atlas YMS — v1.15
+# Atlas YMS — v1.16
 
 YMS com base oficial Google Sheets e API Apps Script.
+
+## Atualização v1.16 — nova planta dos blocos A, B e C
+- Bloco A: 35 pilhas principais mais 2 próximas à portaria (A-41 e A-42); B: 35 pilhas na diagonal; C: 4 pilhas junto à lateral e 1 inclinada na quina. Total 77 pilhas, 5 níveis, 385 posições lógicas. Docas 1–6, portaria, acesso e área de manobra seguem desenho esquemático. Dimensões e segurança física precisam de homologação.
+- Endereços A-01–35/B-01–35 preservados. Os antigos A-36–40/B-36–39 continuam legíveis no histórico e consulta, mas não são novos destinos. A41/A42 não reutilizam IDs antigos. Registros da lateral antiga aparecem no painel de regularização do mapa; não são posicionados arbitrariamente no 3D. Bloco C bloqueado para alocação enquanto houver contêineres ou reservas ativas em endereços antigos; regularizar por movimentações/estornos coerentes com situação física. Concluir operações antigas antes da implantação.
+- Filtros, mapa, capacidade, validação de endereços e apoio, reservas e cálculo de remoções atualizados. Atualize Code.gs e implantação existente (esquema 11). Sem setup. Não altera automaticamente endereços do diário.
 
 ## Atualização v1.15 — correções por estorno
 - Administrador pode estornar cadastro, entrada com solicitação, edição, movimentação, transbordo, descarga, saída de doca/fábrica, conclusão de operação e check/solicitação pendente elegíveis. Ações em Movimentações > Histórico, Realizadas e Detalhes do contêiner.
