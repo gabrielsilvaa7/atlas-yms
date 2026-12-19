@@ -1,4 +1,4 @@
-/** Atlas YMS v1.20 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.21 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -40,7 +40,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.20',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.21',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante'];
@@ -157,29 +157,74 @@ function authAction(q,u){
 }
 
 function doPost(e){
- let lock;try{
-  const raw=e&&e.postData&&e.postData.contents||'';if(raw.length>1500000)throw Error('Solicitação muito grande.');
-  const q=JSON.parse(raw);if(!q||typeof q!=='object'||Array.isArray(q))return reply({ok:false,code:'ERROR',message:'Solicitação inválida.'});const p=authProps();if(raw.length>180000&&q?.action!=='planImport')throw Error('Solicitação muito grande.');
-  if(!q||!['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser','read','commit','planRead','planImport'].includes(q.action))return reply({ok:false,code:'ERROR',message:'Ação inválida.'});
-  lock=LockService.getScriptLock();if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
+ let lock;
+ try{
+  const raw=e?.postData?.contents;
+  must(typeof raw==='string'&&raw.length>0&&raw.length<=1500000,'Solicitação vazia ou muito grande.');
+  let q;
+  try{q=JSON.parse(raw);}catch(error){return reply({ok:false,code:'ERROR',message:'JSON inválido.'});}
+  must(q&&typeof q==='object'&&!Array.isArray(q),'Solicitação inválida.');
+  must(raw.length<=180000||q.action==='planImport','Solicitação muito grande.');
+  const operations=['read','commit','history','health','planRead','planImport'];
+  const account=['login','logout','changePassword','listUsers','createUser','resetUser','setUserActive','unlockUser'];
+  must(operations.includes(q.action)||account.includes(q.action),'Ação inválida.');
+  lock=LockService.getScriptLock();
+  if(!lock.tryLock(15000))return reply({ok:false,code:'BUSY',message:'Base ocupada. Tente novamente.'});
   if(q.action==='login')return reply(handleLogin(q));
-  const u=getSession(q.session);if(!u)return reply(badAuth());
-  if(!['read','commit','planRead','planImport'].includes(q.action))return reply(authAction(q,u));
+  const u=getSession(q.session);
+  if(!u)return reply(badAuth());
+  if(account.includes(q.action))return reply(authAction(q,u));
   if(u.mustChange)return reply({ok:false,code:'CHANGE_PASSWORD',message:'Altere a senha temporária.'});
+  const p=authProps();
   if(q.action==='planRead'||q.action==='planImport')return reply(planAction(q,u,p));
-  const sheet=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')).getSheetByName(TAB);if(!sheet)throw Error('Base não inicializada.');
-  if(q.action==='commit'&&q.schema!==15)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
-  const state=ensureYardRenumbered(sheet,readState(sheet),u);if(q.action==='read')return reply({ok:true,revision:state.revision,db:state.db,user:publicUser(u),expires:u.expires});
-  if(q.schema!==15)return reply({ok:false,code:'VERSION',message:'Atualize o site (Ctrl+F5).'});
-  if(q.revision!==state.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
-  if(!q.event||typeof q.event!=='object')throw Error('Evento inválido.');q.event.user=u.name+' ('+u.login+')';
-  let event,changes;if(q.event.action==='Exclusão de tipo'){changes=q.changes;event=validateDeleteType(state.db,q.event,changes,u);}else if(q.event.action==='Estorno'){const result=reverseRecord(sheet,state.db,q.event.command,u);event=result.event;changes=result.changes;}else if(q.event.action==='Entrada com solicitação'){const result=registerYardEntry(state.db,q.event,q.changes,u);event=result.event;changes=result.changes;}else if(q.event.action==='Fluxo de operação'){const result=workflow(state.db,q.event.command,u);event=result.event;changes=result.changes;}else{must(canManageOperations(u)||q.event.action==='Cadastro'&&canRegisterEntry(u)&&Array.isArray(q.changes)&&q.changes.length===1&&['Entrada','Doca'].includes(q.changes[0]?.loc),'Perfil sem permissão para esta operação.');guardDirect(state.db,q.event,q.changes);changes=q.changes;event=q.event.action==='Cadastro de tipo'?validateTypeEvent(state.db,q.event,changes):validateOperation(state.db,q.event,changes);}event.time=new Date().toISOString();event.login=u.login;event.revision=state.revision+1;
-  const ej=JSON.stringify(event),cj=JSON.stringify(changes);if(ej.length>45000||cj.length>45000)throw Error('Carga excede o limite por operação.');
-  const rev=state.revision+1;
-  const row=[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),safeCell(event.user),ej,cj];
-  sheet.getRange(rev+1,1,1,HEAD.length).setValues([row]);SpreadsheetApp.flush();
-  apply(state.db,changes,event);return reply({ok:true,revision:rev,db:state.db,user:publicUser(u),expires:u.expires});
- }catch(err){return reply({ok:false,code:'ERROR',message:String(err.message||err)});}finally{if(lock&&lock.hasLock())lock.releaseLock();}
+  if(q.schema!==STORE_VERSION)return reply({ok:false,code:'VERSION',message:'Atualize o site com Ctrl+F5 para usar a nova versão.'});
+  if(q.action==='history'&&!canManageOperations(u))return reply({ok:false,code:'FORBIDDEN',message:'Perfil sem acesso ao histórico.'});
+  if(q.action==='health'&&!adminRequired(u))return reply({ok:false,code:'FORBIDDEN',message:'Consulta exclusiva do administrador.'});
+  const ss=SpreadsheetApp.openById(p.getProperty('ATLAS_SHEET_ID')),meta=openStore(ss);
+  if(q.action==='health')return reply({ok:true,...checkStore(ss,meta)});
+  if(q.action!=='read'&&q.revision!==meta.revision)return reply({ok:false,code:'CONFLICT',message:'Outro usuário alterou a base. Atualize e repita a operação.'});
+  if(q.action==='history')return reply(historyPage(ss,meta,q));
+  const response={ok:true,revision:meta.revision,user:publicUser(u),expires:u.expires};
+  if(q.action==='read'&&q.knownRevision===meta.revision)return reply({...response,unchanged:true});
+  let db=currentDB(ss,meta);
+  if(q.action==='commit'){
+   const input=q.event;
+   must(input&&typeof input==='object'&&!Array.isArray(input)&&plain(input.action,60),'Evento inválido.');
+   input.user=u.name+' ('+u.login+')';
+   let result;
+   switch(input.action){
+    case 'Estorno':{
+     must(adminRequired(u),'Estorno exclusivo do administrador.');
+     const rows=fullJournal(ss,meta.counts);
+     const restored=replay(rows);
+     must(eq(operationalDB(restored),db),'O diário diverge do estado atual. Confira a base antes de estornar.');
+     db=restored;
+     result=reverseRecord(rows,db,input.command,u);break;
+    }
+    case 'Exclusão de tipo':
+     result={event:validateDeleteType(db,input,q.changes,u),changes:q.changes};break;
+    case 'Entrada com solicitação':
+     result=registerYardEntry(db,input,q.changes,u);break;
+    case 'Fluxo de operação':
+     result=workflow(db,input.command,u);break;
+    default:{
+     const changes=q.changes;
+     must(canManageOperations(u)||input.action==='Cadastro'&&canRegisterEntry(u)&&Array.isArray(changes)&&changes.length===1&&['Entrada','Doca'].includes(changes[0]?.loc),'Perfil sem permissão para esta operação.');
+     guardDirect(db,input,changes);
+     const event=input.action==='Cadastro de tipo'?validateTypeEvent(db,input,changes):validateOperation(db,input,changes);
+     result={event,changes};
+    }
+   }
+   const {event,changes}=result;
+   event.time=new Date().toISOString();event.login=u.login;event.revision=meta.revision+1;
+   appendRevision(ss,meta,db,event,changes);
+   response.revision=meta.revision;
+  }
+  return reply({...response,db:visibleState(db,u)});
+ }catch(err){
+  if(!err.atlas)console.error('Atlas: falha interna em '+String(err.name||'operação'));
+  return reply({ok:false,code:'ERROR',message:err.atlas?err.message:'Não foi possível concluir. Atualize a base e confira o registro antes de repetir.'});
+ }finally{if(lock&&lock.hasLock())lock.releaseLock();}
 }
 function equalKey(a,b){if(typeof a!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<b.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0;}
 function safeCell(s){return /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)?"'"+s:s;}
@@ -199,20 +244,301 @@ function renumberPlan(db){
  for(const r of db.requests.map(migratedRequest).filter(wfActive)){const k=wfKey(r.to);must(!k||!reservations.has(k),'Renumeração bloqueada: reserva duplicada.');if(k)reservations.add(k);}
  return changes;
 }
-function ensureYardRenumbered(sheet,state,u){
- if(state.renumbered)return state;
- const db=state.db,changes=renumberPlan(db),rev=state.revision+1;
- const event={time:new Date().toISOString(),action:YARD_RENUMBER_ACTION,ids:changes.map(c=>c.id),detail:'Conversão oficial: A41→A01, A42→A02, A01–35→A03–37; antiga lateral A36–40→A86–90. Mesmas coordenadas e níveis; sem movimentação física.',user:'Sistema · migração de endereços',login:u.login,cargo:[],revision:rev,layoutVersion:2};
- const snapshots=JSON.stringify(changes),journalChanges=snapshots.length<=45000?changes:[],ej=JSON.stringify(event),cj=JSON.stringify(journalChanges);
- must(ej.length<=45000,'Renumeração excede limite de registro.');
- sheet.getRange(rev+1,1,1,HEAD.length).setValues([[rev,event.time,event.action,safeCell(event.ids.join(' → ')),safeCell(event.detail),event.user,ej,cj]]);SpreadsheetApp.flush();apply(db,journalChanges,event);
- return {revision:rev,db,renumbered:true};
+/* Cada revisão existe em uma única aba de eventos. MOVIMENTACOES fica congelada.
+   O estado atual pode ser descartado e refeito. O ScriptLock envolve todas as escritas. */
+const CURRENT_TAB='ATLAS_ESTADO', STORE_VERSION=16, PAGE_SIZE=250;
+const COLUMNS=['Revisão','Data/hora Manaus','Operação','Contêiner(es)','Origem','Destino','Doca','Solicitação','Responsável','Detalhe','Evento JSON','Alterações JSON'];
+const EVENT_TABLES={
+ 'Cadastro de tipo':'CADASTRO_TIPOS','Exclusão de tipo':'EXCLUSAO_TIPOS',
+ 'Cadastro':'CADASTROS','Edição':'EDICOES','Entrada com solicitação':'ENTRADAS',
+ 'Solicitação criada':'SOLICITACOES','Operação iniciada':'INICIOS_OPERACAO',
+ 'Execução cancelada':'EXECUCOES_CANCELADAS','Solicitação cancelada':'SOLICITACOES_CANCELADAS',
+ 'Retirada pelo operador concluída':'RETIRADAS_OPERADOR','Saída do pátio confirmada':'SAIDAS_PATIO',
+ 'Recebimento na doca confirmado':'CHEGADAS_DOCA','Saída de doca registrada':'SAIDAS_DOCA',
+ 'Entrada no pátio confirmada':'RETORNOS_PATIO','Saída da fábrica confirmada':'SAIDAS_DEFINITIVAS',
+ 'Transbordo':'TRANSBORDOS','Descarga':'DESCARGAS','Estorno':'ESTORNOS',
+ 'Etapa manobrista concluída':'MANOBRAS_LEGADAS','Check Pátio confirmado':'CHECKS_LEGADOS',
+ 'Execução anterior revisada':'REVISOES_OPERACAO','Renumeração do pátio':'LAYOUT_PATIO'
+};
+function initialDB(){
+ return {version:1,schema:STORE_VERSION,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};
+}
+function storeKey(ss){return 'ATLAS_V21_'+ss.getId();}
+function readManifest(ss){
+ const raw=authProps().getProperty(storeKey(ss));
+ return raw?JSON.parse(raw):null;
+}
+function setManifest(ss,meta){authProps().setProperty(storeKey(ss),JSON.stringify(meta));}
+function atlasTable(ss,name,header,create){
+ let sheet=ss.getSheetByName(name);
+ if(!sheet&&create){
+  sheet=ss.insertSheet(name);
+  // Somente a grade vazia recém-criada é reduzida.
+  if(sheet.getMaxColumns()>header.length)sheet.deleteColumns(header.length+1,sheet.getMaxColumns()-header.length);
+  if(sheet.getMaxRows()>100)sheet.deleteRows(101,sheet.getMaxRows()-100);
+  sheet.getRange(1,1,1,header.length).setValues([header]).setBackground('#17324d').setFontColor('#ffffff').setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  if(name!==CURRENT_TAB){
+   sheet.setColumnWidths(2,9,180);
+   sheet.setColumnWidth(10,380);
+   sheet.hideColumns(11,2);
+  }else sheet.hideSheet();
+ }
+ must(sheet&&eq(sheet.getRange(1,1,1,header.length).getValues()[0],header),'Confira a aba '+name+' e o cabeçalho antes de continuar.');
+ return sheet;
+}
+function writeBlock(sheet,first,rows){
+ if(!rows.length)return;
+ const extra=first+rows.length-1-sheet.getMaxRows();
+ if(extra>0)sheet.insertRowsAfter(sheet.getMaxRows(),Math.max(100,extra));
+ const range=sheet.getRange(first,1,rows.length,rows[0].length);
+ range.setNumberFormat('@').setValues(rows);
+}
+function eventRoutes(db,event,changes){
+ if(event.action===YARD_RENUMBER_ACTION)return [];
+ const routes=[];
+ for(const id of event.ids){
+  const old=db.containers.find(c=>c.id===id),next=changes.find(c=>c.id===id);
+  const from=old?wfPlace(old):null,to=next?wfPlace(next):null;
+  if(next&&!eq(from,to))routes.push({id,from,to});
+ }
+ return routes;
+}
+function tableFor(e){
+ const route=(e.routes||[]).find(x=>x.id===e.ids[0]),to=route?.to?.loc,from=route?.from?.loc;
+ if(e.action==='Cadastro'&&['Entrada','Pátio'].includes(to))return 'ENTRADAS';
+ if(e.action==='Movimentação'||e.action==='Solicitação concluída'){
+  if(to==='Saída'||to==='Devolvido')return 'SAIDAS_DEFINITIVAS';
+  if(to==='Entrada')return 'ENTRADAS';
+  if(to==='Doca')return 'CHEGADAS_DOCA';
+  if(to==='Pátio')return from==='Pátio'?'REMANEJAMENTOS':'ARMAZENAGENS';
+  return 'MOVIMENTOS_EXTERNOS';
+ }
+ return Object.prototype.hasOwnProperty.call(EVENT_TABLES,e.action)?EVENT_TABLES[e.action]:'OUTROS_LEGADOS';
+}
+function journalRow(e,changes){
+ const payload=JSON.stringify(e),delta=JSON.stringify(changes),r=e.request;
+ must(payload.length<=49000&&delta.length<=49000,'Carga excede o limite por operação.');
+ const routes=e.routes||[],main=routes.find(x=>x.id===e.ids[0]);
+ const from=main?.from||r?.from,to=main?.to||r?.to;
+ const local=Utilities.formatDate(new Date(e.time),'America/Manaus','dd/MM/yyyy HH:mm:ss');
+ return [e.revision,local,e.action,e.ids.join(' → '),from?wfLabel(from):'',to?wfLabel(to):'',
+  to?.dock||from?.dock||r?.to?.dock||r?.from?.dock||'',r?.id||'',e.user,e.detail,payload,delta]
+  .map(v=>typeof v==='string'?safeCell(v):v);
+}
+function parseRevision(rev,json,delta){
+ const e=JSON.parse(json),changes=JSON.parse(delta);
+ must(Number.isSafeInteger(rev)&&rev>0&&(!e.revision||e.revision===rev)&&Array.isArray(e.ids)&&
+  Array.isArray(changes)&&Number.isFinite(Date.parse(e.time))&&typeof e.action==='string','Revisão inválida. Confira o diário.');
+ return {event:{...e,revision:rev},changes};
+}
+function finishReplay(db){
+ db.requests=db.requests.map(r=>upgradeRequest(r,db));
+ return db;
+}
+function replay(rows,limit=rows.length){
+ const db=initialDB();
+ for(let i=0;i<limit;i++){
+  const row=rows[i];
+  must(row&&row.event.revision===i+1,'Revisão faltando ou em duplicidade.');
+  // Estornos marcam o evento na cópia reconstruída, nunca no diário original.
+  apply(db,row.changes,{...row.event});
+ }
+ if(limit<rows.length&&!db.events.some(e=>e.action===YARD_RENUMBER_ACTION))renumberSnapshot(db);
+ return finishReplay(db);
+}
+function fullJournal(ss,counts){
+ const rows=[];
+ for(const [name,n] of Object.entries(counts)){
+  const sheet=atlasTable(ss,name,COLUMNS,false);
+  must(sheet.getLastRow()===n+1,'Quantidade de registros divergente em '+name+'.');
+  if(!n)continue;
+  const values=sheet.getRange(2,1,n,COLUMNS.length).getValues();
+  for(const row of values){
+   const entry=parseRevision(Number(row[0]),row[10],row[11]);
+   must(tableFor(entry.event)===name,'Evento na aba incorreta. Confira '+name+'.');
+   rows.push(entry);
+  }
+ }
+ return rows.sort((a,b)=>a.event.revision-b.event.revision);
+}
+function operationalDB(db){
+ return {...db,events:[],requests:db.requests.filter(wfActive)};
+}
+function visibleState(db,u){
+ const view=operationalDB(db);
+ if(adminRequired(u))return view;
+ const own=u.role==='Operador'&&view.requests.find(r=>r.status==='Em operação'&&r.assignedTo===u.login);
+ view.requests=view.requests.map(r=>{
+  const visible=u.role==='Operador'?r.stage==='Operador'&&(!own||own.id===r.id):
+   u.scope==='Doca'?['Saída Doca','Recebimento Doca','Entrada Pátio','Saída Fábrica'].includes(r.stage)||r.requestedBy===u.login&&r.from.loc!=='Pátio':
+   r.stage==='Check Pátio'||r.requestedBy===u.login&&r.from.loc!=='Pátio'&&r.stage!=='Operador';
+  if(visible)return r;
+  // Ocupações e reservas continuam disponíveis para desenhar o mapa e impedir conflitos.
+  const {id,containerId,from,to,status,stage,removalPlan}=r;
+  return {id,containerId,from,to,status,stage,removalPlan:removalPlan||[],restricted:true};
+ });
+ return view;
+}
+const STATE_HEADER=['Revisão','Partes','Verificação','Estado JSON'];
+function saveCurrent(ss,meta,db){
+ const sheet=atlasTable(ss,CURRENT_TAB,STATE_HEADER,true);
+ const data=JSON.stringify(operationalDB(db)),parts=[];
+ // Prefixo textual impede que um fragmento seja interpretado como fórmula ou data.
+ for(let start=0;start<data.length;){
+  let end=Math.min(data.length,start+39000);
+  if(/[\uD800-\uDBFF]/.test(data[end-1]))end--;
+  parts.push(':'+data.slice(start,end));start=end;
+ }
+ const rows=parts.map((part,i)=>[meta.revision,parts.length,i?'':digest(data),part]);
+ const last=sheet.getLastRow();
+ writeBlock(sheet,2,rows);
+ if(last>1+parts.length)sheet.getRange(2+parts.length,1,last-1-parts.length,4).clearContent();
+ SpreadsheetApp.flush();
+ setManifest(ss,meta);
+}
+function currentDB(ss,meta){
+ const sheet=atlasTable(ss,CURRENT_TAB,STATE_HEADER,false),n=sheet.getLastRow()-1;
+ must(n>0,'Estado atual ausente. Execute verificarAtlas.');
+ const parts=sheet.getRange(2,1,n,4).getValues();
+ must(parts.every(r=>Number(r[0])===meta.revision&&Number(r[1])===n&&String(r[3]).startsWith(':')),'Estado atual incompleto. Execute verificarAtlas.');
+ const data=parts.map(r=>r[3].slice(1)).join('');
+ must(digest(data)===parts[0][2],'Estado atual divergente. Confira o diário.');
+ const db=JSON.parse(data);
+ must(db.schema===STORE_VERSION&&db.events.length===0,'Estado atual incompatível.');
+ return db;
+}
+function legacySheet(ss){
+ const sheet=ss.getSheetByName(TAB);
+ must(sheet&&eq(sheet.getRange(1,1,1,HEAD.length).getValues()[0],HEAD),'Base não inicializada ou cabeçalho legado incompatível.');
+ return sheet;
+}
+function migrateJournal(ss,legacy){
+ const n=legacy.getLastRow()-1,db=initialDB(),groups=new Map();
+ function append(event,changes){
+  event.routes=eventRoutes(db,event,changes);
+  const name=tableFor(event);
+  if(!groups.has(name))groups.set(name,[]);
+  groups.get(name).push(journalRow(event,changes));
+  apply(db,changes,event);
+ }
+ for(let start=0;start<n;start+=PAGE_SIZE){
+  const values=legacy.getRange(start+2,1,Math.min(n-start,PAGE_SIZE),HEAD.length).getValues();
+  values.forEach((r,j)=>{
+   const rev=start+j+1;
+   must(Number(r[0])===rev,'Histórico antigo fora de ordem. Migração suspensa.');
+   const row=parseRevision(rev,r[6],r[7]);
+   append(row.event,row.changes);
+  });
+ }
+ if(!db.events.some(e=>e.action===YARD_RENUMBER_ACTION)){
+  renumberPlan(db);
+  append({time:new Date().toISOString(),action:YARD_RENUMBER_ACTION,ids:[],detail:'Adequação ao mapa oficial sem movimentação física.',user:'Sistema',login:'sistema',cargo:[],revision:n+1,layoutVersion:2},[]);
+ }
+ const counts={};
+ for(const [name,rows] of groups){
+  const sheet=atlasTable(ss,name,COLUMNS,true),done=sheet.getLastRow()-1;
+  must(done<=rows.length,'Aba com revisões fora da migração. Confira '+name+'.');
+  if(done){
+   const prior=sheet.getRange(2,1,done,COLUMNS.length).getValues();
+   for(let j=0;j<done;j++){
+    const original=parseRevision(Number(prior[j][0]),prior[j][10],prior[j][11]);
+    const expected=parseRevision(rows[j][0],rows[j][10],rows[j][11]);
+    if(expected.event.revision>n&&expected.event.action===YARD_RENUMBER_ACTION)expected.event.time=original.event.time;
+    must(eq(original,expected),'Aba já contém dados incompatíveis. Confira '+name+'.');
+   }
+  }
+  writeBlock(sheet,done+2,rows.slice(done));counts[name]=rows.length;
+ }
+ SpreadsheetApp.flush();
+ const meta={legacy:n,revision:db.events.length,counts};
+ const copy=replay(fullJournal(ss,counts));
+ must(legacy.getLastRow()===n+1&&eq(operationalDB(copy),operationalDB(finishReplay(db))),'Base alterada durante a migração. Confira as revisões.');
+ saveCurrent(ss,meta,copy);
+ return meta;
+}
+// Marcador persistente antes da única gravação oficial. Se houver interrupção,
+// a próxima chamada verifica se a revisão entrou e recompõe o estado antes de prosseguir.
+function recoverWrite(ss,meta){
+ const {name,revision,checksum}=meta.pending,previous=meta.counts[name]||0;
+ const sheet=atlasTable(ss,name,COLUMNS,false),last=sheet.getLastRow()-1;
+ must(last===previous||last===previous+1,'Gravação interrompida. Confira '+name+'.');
+ if(last===previous+1){
+  const row=sheet.getRange(last+1,1,1,COLUMNS.length).getValues()[0];
+  must(Number(row[0])===revision&&revision===meta.revision+1&&digest(row[10]+row[11])===checksum,'Revisão pendente divergente.');
+  meta.counts[name]=last;meta.revision=revision;
+ }
+ delete meta.pending;
+ const db=replay(fullJournal(ss,meta.counts));
+ must(db.events.length===meta.revision,'Diário incompleto.');
+ saveCurrent(ss,meta,db);
+ return meta;
+}
+function openStore(ss){
+ const legacy=legacySheet(ss);
+ let meta=readManifest(ss);
+ if(!meta){
+  // Faltando as propriedades de uma instalação em uso, não substituir um estado existente pelo legado.
+  const current=ss.getSheetByName(CURRENT_TAB);
+  if(current&&current.getLastRow()>1){
+   const rev=Number(current.getRange(2,1,1,1).getValues()[0][0]);
+   must(rev<=legacy.getLastRow(),'Índice ausente. Verifique a cópia de segurança do projeto.');
+  }
+  return migrateJournal(ss,legacy);
+ }
+ must(legacy.getLastRow()===meta.legacy+1,'A aba antiga recebeu alterações. Suspenda implantações antigas e confira a base.');
+ if(meta.pending)meta=recoverWrite(ss,meta);
+ must(Object.values(meta.counts).reduce((sum,n)=>sum+n,0)===meta.revision,'Índice de revisões divergente.');
+ return meta;
+}
+function appendRevision(ss,meta,db,e,changes){
+ e.routes=eventRoutes(db,e,changes);
+ const name=tableFor(e),row=journalRow(e,changes),n=meta.counts[name]||0;
+ const sheet=atlasTable(ss,name,COLUMNS,!n);
+ must(sheet.getLastRow()===n+1,'Número de registros divergente em '+name+'.');
+ apply(db,changes,e);
+ setManifest(ss,{...meta,pending:{name,revision:e.revision,checksum:digest(row[10]+row[11])}});
+ writeBlock(sheet,n+2,[row]);SpreadsheetApp.flush();
+ meta.revision=e.revision;meta.counts[name]=n+1;
+ saveCurrent(ss,meta,db);
+}
+function historyPage(ss,meta,q){
+ must(Number.isSafeInteger(q.offset)&&q.offset>=0&&q.offset<=meta.revision,'Página inválida.');
+ let skip=q.offset;
+ const events=[];
+ for(const [name,count] of Object.entries(meta.counts)){
+  if(skip>=count){skip-=count;continue;}
+  const sheet=atlasTable(ss,name,COLUMNS,false),size=Math.min(PAGE_SIZE-events.length,count-skip);
+  must(sheet.getLastRow()===count+1,'Confira a quantidade de eventos em '+name+'.');
+  const values=sheet.getRange(skip+2,11,size,1).getValues();
+  for(const [json] of values){
+   const event=JSON.parse(json);
+   must(tableFor(event)===name,'Histórico inconsistente.');
+   events.push(event);
+  }
+  skip=0;if(events.length===PAGE_SIZE)break;
+ }
+ return {ok:true,revision:meta.revision,events};
+}
+function checkStore(ss,meta){
+ const db=replay(fullJournal(ss,meta.counts));
+ must(db.events.length===meta.revision&&eq(operationalDB(db),currentDB(ss,meta)),'Estado atual divergente do histórico.');
+ const cells=ss.getSheets().reduce((n,s)=>n+s.getMaxRows()*s.getMaxColumns(),0);
+ return {revisoes:meta.revision,legado:meta.legacy,porTabela:meta.counts,conteineres:db.containers.length,
+  pendentes:db.requests.filter(wfActive).length,celulasAlocadas:cells,planejarArquivo:cells>=7000000};
+}
+function verificarAtlas(){
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  const ss=SpreadsheetApp.openById(authProps().getProperty('ATLAS_SHEET_ID')),meta=openStore(ss);
+  const result=checkStore(ss,meta);
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
 }
 
-function readState(s,limit=null){const db={version:1,schema:15,demo:false,containers:[],events:[],types:defaultTypes(),requests:[]};const count=limit===null?s.getLastRow()-1:limit;if(count<=0)return {revision:0,db,renumbered:false};const rows=s.getRange(2,1,count,8).getValues();for(let i=0;i<rows.length;i++){const r=rows[i];if(Number(r[0])!==i+1)throw Error('Histórico inconsistente. Não edite a aba diretamente.');const event=JSON.parse(r[6]);event.revision=i+1;apply(db,JSON.parse(r[7]),event);}const renumbered=db.events.some(e=>e.action===YARD_RENUMBER_ACTION&&e.layoutVersion===2);if(!renumbered&&limit!==null)renumberSnapshot(db);db.requests=db.requests.map(r=>upgradeRequest(r,db));return {revision:count,db,renumbered};}
 function apply(db,changes,event){if(event.action===YARD_RENUMBER_ACTION){must(event.layoutVersion===2&&!db.events.some(e=>e.action===YARD_RENUMBER_ACTION),'Renumeração histórica inconsistente.');renumberSnapshot(db);}if(event.action==='Estorno'){const original=db.events.find(e=>e.revision===event.reversalOf);must(original&&!original.reversedBy,'Estorno histórico inconsistente.');original.reversedBy=event.revision;const removed=new Set(event.removedIds||[]);db.containers=db.containers.filter(c=>!removed.has(c.id));}if(event.action==='Cadastro de tipo'){db.types.push({name:event.typeName,role:event.role});}if(event.action==='Exclusão de tipo'){db.types=db.types.filter(t=>t.name!==event.typeName);}if(event.request){const i=db.requests.findIndex(r=>r.id===event.request.id);if(i<0)db.requests.push(event.request);else db.requests[i]=event.request;}for(const original of changes){const c={...original,cargoCategory:original.cargoCategory||''};const i=db.containers.findIndex(x=>x.id===c.id);if(i===-1)db.containers.push(c);else db.containers[i]=c;}db.events.unshift(event);}
 function eq(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>Object.prototype.hasOwnProperty.call(b,x)&&eq(a[x],b[x]));}
-function must(ok,msg){if(!ok)throw Error(msg);}
+function must(ok,msg){if(!ok){const err=Error(msg);err.atlas=true;throw err;}}
 function txt(v,max=500){return typeof v==='string'&&v.length<=max;}
 function validUnicode(v){try{encodeURIComponent(v);return true;}catch(e){return false;}}
 function plain(v,max){return txt(v,max)&&validUnicode(v)&&!/[<>\x00-\x1f\x7f-\x9f]/.test(v);}
@@ -248,12 +574,12 @@ function validateOperation(db,e,changes){
  const old=id=>db.containers.find(c=>c.id===id);const next=id=>changes.find(c=>c.id===id);const a=old(e.ids[0]),b=next(e.ids[0]);
  const unchanged=(a,b,except)=>Object.keys(a).filter(k=>!except.includes(k)).every(k=>eq(a[k],b[k]));
  switch(e.action){
- case 'Cadastro':newFieldsSafe(b,null);validateEntryFields(db,b,null);must(e.ids.length===1&&!a&&['Entrada','Porto','Pátio','Doca','Fábrica'].includes(b.loc)&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(db,b);break;
+ case 'Cadastro':newFieldsSafe(b,null);must(b.id===b.id.trim().toUpperCase()&&!db.containers.some(c=>c.id.trim().toUpperCase()===b.id),'Número de contêiner inválido ou duplicado.');validateEntryFields(db,b,null);must(e.ids.length===1&&!a&&['Entrada','Porto','Pátio','Doca','Fábrica'].includes(b.loc)&&eq(b.cargo,e.cargo),'Cadastro duplicado ou inválido.');placement(db,b);break;
  case 'Edição':if(a){newFieldsSafe(b,a);validateEntryFields(db,b,a);}must(e.ids.length===1&&a&&unchanged(a,b,['ref','portDue','demDue','cargoCategory'])&&!e.cargo.length,'Edição inválida.');if(hasCargo(a)!==hasCargo(b))placement(db,b);break;
  case 'Movimentação':must(e.ids.length===1&&a&&a.loc!=='Devolvido'&&DESTS.includes(b.loc)&&(a.loc!=='Saída'||b.loc==='Entrada')&&unchanged(a,b,['loc','pos','dock'])&&!e.cargo.length&&!eq([a.loc,a.pos,a.dock],[b.loc,b.pos,b.dock]),'Movimentação inválida.');placement(db,b);break;
  case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);if(c&&d&&!eq(d.ref,c.ref)&&!eq(d.ref,a?.ref))must(plain(d.ref,500),'Referência inválida.');must(e.ids.length===2&&a&&c&&roleOf(db,a.type)==='Origem'&&receiver(db,c)&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&hasCargo(a)&&!hasCargo(c)&&unchanged(a,b,['cargo','cargoCategory'])&&unchanged(c,d,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(d.cargo,a.cargo)&&d.cargoCategory===a.cargoCategory&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
  case 'Descarga':must(e.ids.length===1&&a&&hasCargo(a)&&(a.loc==='Fábrica'||(a.loc==='Doca'&&['5','6'].includes(a.dock)))&&unchanged(a,b,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(e.cargo,a.cargo)&&(receiver(db,a)?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
- default:throw Error('Operação não permitida.');
+ default:must(false,'Operação não permitida.');
  }
  const occupied=new Set();const all=db.containers.filter(c=>!e.ids.includes(c.id)).concat(changes);for(const c of all){const p=c.loc==='Pátio'?'P'+c.pos:c.loc==='Doca'?'D'+c.dock:'';must(!p||!occupied.has(p),'Posição ou doca já ocupada.');if(p)occupied.add(p);}
  return {time:'',action:e.action,ids:e.ids,detail:e.detail,user:e.user,cargo:e.cargo,cargoCategory:['Transbordo','Descarga'].includes(e.action)?a.cargoCategory:b.cargoCategory};
@@ -514,20 +840,21 @@ function reversalEligibility(db,e){
  if(['Solicitação criada','Check Pátio confirmado'].includes(e.action)&&!pending.some(r=>r.id===rid))return 'Solicitação não está mais pendente.';
  return '';
 }
-function reverseRecord(sheet,db,cmd,u){
+function reverseRecord(rows,db,cmd,u){
  must(adminRequired(u),'Estorno exclusivo do administrador.');
  must(cmd&&Number.isSafeInteger(cmd.targetRevision)&&cmd.targetRevision>0&&plain(cmd.reason,300)&&cmd.reason.trim().length>=3,'Informe o registro e um motivo de 3 a 300 caracteres.');
  const e=db.events.find(x=>x.revision===cmd.targetRevision),issue=reversalEligibility(db,e);must(!issue,issue);
- const before=readState(sheet,e.revision-1).db,ids=new Set(e.ids),current=db.containers.filter(c=>ids.has(c.id));
+ const before=replay(rows,e.revision-1),ids=new Set(e.ids),current=db.containers.filter(c=>ids.has(c.id));
  const restore=before.containers.filter(c=>ids.has(c.id)),removedIds=e.ids.filter(id=>!restore.some(c=>c.id===id)),rid=e.request?.id;
  const now=new Date().toISOString(),person=u.name+' ('+u.login+')';
  let request;
  if(rid){
   const actual=db.requests.find(r=>r.id===rid);must(actual,'Solicitação original não encontrada.');
-  if(['Check Pátio confirmado','Saída do pátio confirmada','Recebimento na doca confirmado','Entrada no pátio confirmada'].includes(e.action)){
+  if(['Check Pátio confirmado','Saída do pátio confirmada','Recebimento na doca confirmado','Entrada no pátio confirmada','Saída da fábrica confirmada'].includes(e.action)||e.action==='Solicitação concluída'&&e.request.handoverAt){
    const previous=before.requests.find(r=>r.id===rid);
-   must(previous&&previous.status==='Pendente','Etapa anterior não pode ser restaurada.');
-   request={...previous,to:{...previous.to},updatedAt:now};unassigned(request);
+   must(previous&&['Pendente','Em operação'].includes(previous.status),'Etapa anterior não pode ser restaurada.');
+   request={...previous,to:{...previous.to},status:'Pendente',updatedAt:now};unassigned(request);
+   if(previous.status==='Em operação'){request.removalPlan=[];if(request.to.loc==='Pátio')request.to.pos='';}
   }else{
    request={...actual,status:'Cancelada',updatedAt:now,cancelledBy:person,cancelledAt:now,cancelReason:'Estorno da revisão '+e.revision};unassigned(request);
   }

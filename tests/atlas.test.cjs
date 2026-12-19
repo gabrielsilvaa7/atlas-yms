@@ -1,0 +1,235 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createAtlas}=require('./apps-script.cjs');
+const {ui,script,html}=require('./frontend.cjs');
+const number='YMSU0000001';
+const yard=(pos='')=>({loc:'Pátio',pos,dock:''}),door=(dock='5')=>({loc:'Doca',dock,pos:''}),exit={loc:'Saída',pos:'',dock:''};
+function container(id=number,loc='Entrada'){return {id,type:'VIX',loc,pos:'',dock:'',cargo:[],cargoCategory:'',portDue:'',demDue:'',ref:''}}
+function ok(r){assert.equal(r.ok,true,r.message);return r}
+function entry(a,id=number){
+ const res=ok(a.send('patio',{action:'Entrada com solicitação',to:yard(),ids:[id],cargo:[]},[container(id)]));
+ return res.db.requests.find(r=>r.containerId===id).id;
+}
+function task(a,u,to,id=number){
+ const r=ok(a.wf(u,{kind:'create',containerId:id,to,priority:'Normal',note:''}));
+ return r.db.requests.find(x=>x.containerId===id).id;
+}
+function step(a,u,kind,id,extra={}){return ok(a.wf(u,{kind,id,...extra}))}
+function move(a,id,pos='A-01-1'){step(a,'operador','start',id,{pos});return step(a,'operador','finish',id)}
+function stored(){const a=createAtlas();move(a,entry(a));return a}
+function toDoor(a,dock='5'){
+ const id=task(a,'doca',door(dock));move(a,id);
+ step(a,'patio','check',id);step(a,'doca','dockReceive',id);return id;
+}
+function back(a,pos='B-01-1'){
+ const id=task(a,'doca',yard());step(a,'doca','dockExit',id);step(a,'doca','yardEntry',id);move(a,id,pos);
+ return id;
+}
+function history(a){
+ const base=ok(a.read()),events=[];
+ while(events.length<base.revision){
+  const p=ok(a.post('patio',{action:'history',revision:base.revision,offset:events.length}));
+  assert.ok(p.events.length&&p.events.length<=250);events.push(...p.events);
+ }
+ return {...base.db,...ui.joinHistory(events,base.revision)};
+}
+function undo(a,rev){return a.send('admin',{action:'Estorno',command:{targetRevision:rev,reason:'Correção de teste'}})}
+test('política CSP corresponde ao script real e aos comandos da página',()=>{
+ assert.ok(html.includes("script-src 'sha256-"+require('node:crypto').createHash('sha256').update(script).digest('base64')+"'"));new Function(script);
+ assert.doesNotMatch(html,/\son(?:click|change|input)=/i);
+ for(const [,key] of html.matchAll(/data-ui-\w+="([^"]+)"/g))assert.ok(ui.uiActions.has(key),key);
+ assert.match(html,/script-src 'sha256-/);
+});
+test('sem sessão, com senha provisória e com perfil de consulta, acessos são limitados',()=>{
+ const a=createAtlas();
+ assert.equal(a.code.doGet().version,'1.21');
+ for(const action of ['read','history','commit','listUsers','planRead'])assert.equal(a.post('',{action}).code,'AUTH');
+ assert.equal(a.post('operador',{action:'history'}).code,'FORBIDDEN');
+ assert.equal(a.post('doca',{action:'history'}).code,'FORBIDDEN');
+ assert.equal(a.post('patio',{action:'listUsers'}).code,'FORBIDDEN');
+ a.sessions.pending=a.code.issueSession({login:'temp',active:true,mustChange:true,role:'Administrador'}).session;
+ assert.equal(a.read('pending').code,'CHANGE_PASSWORD');
+ assert.equal(a.post('patio',{action:'read',schema:15}).code,'VERSION');
+ assert.equal(a.code.doPost({postData:{contents:'{'}}).message,'JSON inválido.');
+ assert.equal(a.read().db.events.length,0);
+});
+test('logout invalida acesso e expiração por inatividade bloqueia a leitura',()=>{
+ const a=createAtlas();ok(a.post('doca',{action:'logout'}));assert.equal(a.read('doca').code,'AUTH');
+ const u=JSON.parse(a.props.ATLAS_USER_patio);u.lastSeen-=31*60000;
+ a.props.ATLAS_USER_patio=JSON.stringify(u);assert.equal(a.read('patio').code,'AUTH');
+});
+test('saída exige operador, check do pátio e recebimento da doca, em ordem',()=>{
+ const a=stored(),id=task(a,'doca',door()),user=a.read('patio').user;
+ const before=a.read('operador'),list=before.db.requests;
+ assert.equal(ui.operationQueue(list,before.user,false,r=>r.stage==='Operador')[0].id,id);
+ assert.equal(ui.visibleRequests(list,user,true,'').length,0);
+ assert.equal(a.wf('patio',{id,kind:'check'}).ok,false);
+ assert.equal(a.wf('doca',{id,kind:'dockReceive'}).ok,false);
+ assert.equal(a.wf('admin',{id,kind:'start'}).ok,false);
+ step(a,'operador','start',id);
+ assert.equal(a.wf('outro',{id,kind:'finish'}).ok,false);
+ const res=step(a,'operador','finish',id);
+ assert.equal(res.db.containers[0].loc,'Área de transferência');
+ assert.equal(ui.visibleRequests(ok(a.read('patio')).db.requests,user,true,'')[0].stage,'Check Pátio');
+ assert.equal(a.wf('doca',{id,kind:'check'}).ok,false);
+ step(a,'patio','check',id);
+ assert.equal(a.wf('patio',{id,kind:'dockReceive'}).ok,false);
+ assert.equal(step(a,'doca','dockReceive',id).db.containers[0].loc,'Doca');
+ assert.equal(a.code.verificarAtlas().pendentes,0);
+});
+test('retorno exige solicitação da doca e confirmação antes da armazenagem',()=>{
+ const a=stored();toDoor(a);
+ assert.equal(a.wf('patio',{kind:'create',containerId:number,to:yard(),priority:'Normal',note:''}).ok,false);
+ const id=task(a,'doca',yard());
+ assert.equal(a.wf('doca',{kind:'yardEntry',id}).ok,false);
+ step(a,'doca','dockExit',id);
+ assert.equal(a.wf('patio',{kind:'yardEntry',id}).ok,false);
+ assert.equal(a.wf('operador',{kind:'start',id,pos:'A-03-1'}).ok,false);
+ const res=step(a,'doca','yardEntry',id);
+ assert.equal(res.db.requests[0].stage,'Operador');
+ assert.equal(res.db.containers[0].loc,'Área de transferência');
+ assert.equal(move(a,id,'A-03-1').db.containers[0].pos,'A-03-1');
+ assert.equal(a.code.verificarAtlas().pendentes,0);
+});
+test('visita com duas idas à doca, retorno, saída definitiva e nova entrada',()=>{
+ const a=stored();toDoor(a);back(a);toDoor(a,'6');back(a,'A-05-1');
+ const id=task(a,'patio',exit);move(a,id);step(a,'patio','check',id);
+ ok(a.send('patio',{action:'Movimentação',detail:'Saída → Entrada',ids:[number],cargo:[]},[container()]));
+ move(a,task(a,'patio',yard()));
+ const db=history(a);assert.equal(ui.backupError(db),'');
+ const rows=ui.journeyRows(db.events),[newVisit,second,first]=rows;
+ assert.equal(rows.length,3);assert.equal(first.dock,'5');assert.equal(second.dock,'6');
+ assert.equal(first.trip,1);assert.equal(first.visit,1);assert.equal(second.trip,2);
+ assert.equal(newVisit.visit,2);assert.equal(newVisit.trip,1);
+ assert.ok(first.entry&&first.stored&&first.lifted&&first.yardOut&&first.arrived&&first.dockOut&&first.returned&&first.storedAgain);
+ assert.ok(second.final&&second.finalPickup);assert.ok(!first.final&&!newVisit.final);
+ assert.equal(ui.journeyCSV(rows).split('\r\n').length,4);
+ assert.equal(a.sheets.get('MOVIMENTACOES').getLastRow(),1);
+ assert.equal(a.sheets.get('CHEGADAS_DOCA').getLastRow(),3);
+ assert.equal(a.sheets.get('SAIDAS_PATIO').getLastRow(),3);
+ assert.equal(a.sheets.get('RETORNOS_PATIO').getLastRow(),3);
+ assert.equal(a.sheets.get('SAIDAS_DEFINITIVAS').getLastRow(),2);
+ assert.equal(a.code.verificarAtlas().revisoes,db.events.length);
+});
+test('estorno de recebimento volta à etapa anterior e retira horário do relatório',()=>{
+ const a=stored(),id=toDoor(a),rev=a.read().revision;
+ const r=ok(undo(a,rev));
+ assert.equal(r.db.requests[0].stage,'Recebimento Doca');
+ const db=history(a);assert.equal(db.events[1].reversedBy,rev+1);
+ assert.equal(ui.journeyRows(db.events)[0].arrived,undefined);
+ assert.equal(undo(a,rev).ok,false);step(a,'doca','dockReceive',id);a.code.verificarAtlas();
+});
+test('estorno da saída final ou da rearmazenagem não deixa transferência sem tarefa',()=>{
+ const a=stored();toDoor(a);const rid=back(a);
+ const restored=ok(undo(a,a.read().revision)).db;
+ assert.equal(restored.requests[0].stage,'Operador');assert.equal(restored.requests[0].to.pos,'');
+ move(a,rid);toDoor(a);const id=task(a,'doca',exit);
+ step(a,'doca','dockExit',id);step(a,'doca','factoryExit',id);
+ assert.equal(ok(undo(a,a.read().revision)).db.requests[0].stage,'Saída Fábrica');
+ step(a,'doca','factoryExit',id);assert.ok(ui.journeyRows(history(a).events)[0].final);a.code.verificarAtlas();
+});
+test('reserva exclusiva, tarefa exclusiva, cancelamento e apoio de pilha',()=>{
+ const a=createAtlas(),first=entry(a),second=entry(a,'YMSU0000002');
+ assert.equal(a.wf('operador',{kind:'start',id:first,pos:'A-01-2'}).ok,false);
+ step(a,'operador','start',first,{pos:'A-01-1'});
+ assert.equal(a.wf('outro',{kind:'start',id:second,pos:'A-01-1'}).ok,false);
+ assert.equal(a.wf('operador',{kind:'start',id:second,pos:'A-03-1'}).ok,false);
+ const r=a.read('operador');assert.equal(ui.operationQueue(r.db.requests,r.user,false,()=>true).length,1);
+ step(a,'operador','release',first);step(a,'patio','cancel',first);move(a,second);
+ assert.equal(ui.journeyRows(history(a).events).find(x=>x.id===number).stored,undefined);
+});
+test('conflito por revisão, bloqueio da rota direta e proteção do responsável',()=>{
+ const a=stored(),old=a.read().revision;
+ const fake={action:'Movimentação',ids:[number],detail:'Direta',user:'Terceiro',cargo:[]};
+ assert.equal(a.send('patio',fake,[{...container(),...door()}]).ok,false);
+ assert.equal(a.send('operador',fake,[]).ok,false);
+ task(a,'patio',door());
+ assert.equal(a.send('patio',fake,[],old).code,'CONFLICT');
+ assert.equal(a.post('admin',{action:'history',offset:0,revision:old}).code,'CONFLICT');
+ assert.equal(history(a).events[0].login,'patio');
+});
+test('interrupção após anexar o evento recupera a gravação uma única vez',()=>{
+ const a=stored();a.sheets.get('ATLAS_ESTADO').fail=true;
+ const rev=a.read().revision;
+ const failure=a.wf('patio',{kind:'create',containerId:number,to:door(),note:'',priority:'Normal'});
+ assert.equal(failure.ok,false);assert.doesNotMatch(failure.message,/simulada/);
+ const read=ok(a.read());assert.equal(read.revision,rev+1);assert.equal(read.db.requests.length,1);
+ assert.equal(a.sheets.get('SOLICITACOES').getLastRow(),2);a.code.verificarAtlas();
+});
+test('interrupção antes da escrita não acrescenta revisão',()=>{
+ const a=stored();a.sheets.get('ENTRADAS').fail=true;const old=a.read().revision;
+ const r=a.send('patio',{action:'Cadastro',ids:['TEST'],detail:'Entrada',cargo:[]},[container('TEST')]);
+ assert.equal(r.ok,false);assert.equal(a.read().revision,old);a.code.verificarAtlas();
+});
+test('leituras comuns não percorrem o histórico e revisão conhecida evita recarga',()=>{
+ const a=stored(),sh=a.sheets.get('ARMAZENAGENS'),count=sh.reads;
+ const r=a.read('operador');assert.equal(sh.reads,count);
+ const same=ok(a.post('operador',{action:'read',knownRevision:r.revision}));
+ assert.equal(same.unchanged,true);assert.ok(!same.db);
+ assert.equal(a.post('patio',{action:'history',offset:-1,revision:r.revision}).ok,false);
+});
+test('migração repetível, mais de uma página, falha se houver revisão legada faltando',()=>{
+ const legacy=Array.from({length:270},(_,i)=>[i+1,'','','','','',JSON.stringify({action:'Edição',time:'2026-12-10T05:00:00Z',ids:['LEGADO'],cargo:[],detail:'aa',user:'teste'}),'[]']);
+ const a=createAtlas(legacy);
+ assert.equal(a.code.verificarAtlas().revisoes,271);
+ assert.equal(a.code.verificarAtlas().legado,270);assert.equal(history(a).events.length,271);
+ assert.equal(a.sheets.get('MOVIMENTACOES').getLastRow(),271);
+ a.sheets.get('MOVIMENTACOES').rows.push(legacy[0]);assert.equal(a.read().ok,false);
+ assert.equal(createAtlas(legacy.slice(1)).read().ok,false);
+});
+test('programação mantém dados, controle por perfil e revisão independente',()=>{
+ const a=stored(),rev=a.read().revision;
+ const row={date:'2026-12-10',line:'1',impam:'1',model:'2',lot:'3',origin:number,transfer:'',load:'PARTS',impamPriority:'1',generalPriority:'1'};
+ const q={action:'planImport',kind:'daily',period:row.date,rows:[row],filename:'teste.xlsx'};
+ assert.equal(a.post('operador',q).code,'FORBIDDEN');ok(a.post('patio',q));
+ assert.equal(a.post('patio',q).code,'CONFLICT');
+ assert.equal(ok(a.post('doca',{...q,action:'planRead'})).rows[0].origin,number);
+ assert.equal(a.read().revision,rev);
+});
+test('horário Manaus, intervalo com etapa intermediária, campo vazio e CSV seguro',()=>{
+ const data=history(stored());
+ data.events.forEach((e,i)=>e.time=i===0?'2026-12-12T04:30:00Z':'2026-12-11T03:30:00Z');
+ ui.open(data);ui.input('movementView','cycle');ui.input('movementFrom','2026-12-12');ui.input('movementTo','2026-12-12');
+ ui.input('movementContainer','ymsu-0000');
+ const rows=ui.selectedReport().rows;assert.equal(rows.length,1);
+ assert.equal(ui.localStamp(rows[0].entry),'10/12/2026 23:30:00');assert.ok(!rows[0].arrived);
+ ui.renderMovementReport();assert.match(ui.element('movementReportTable').innerHTML,/YMSU0000001/);
+ ui.input('movementFrom','2026-12-13');assert.ok(ui.selectedReport().invalid);
+ assert.equal(ui.csvCell('=1+2'),'"\'=1+2"');assert.equal(ui.csvCell('a";b'),'"a"";b"');
+});
+test('diagnóstico reservado ao administrador, detecta desvio na tabela de eventos',()=>{
+ const a=stored();
+ assert.equal(a.post('patio',{action:'health'}).code,'FORBIDDEN');
+ const h=ok(a.post('admin',{action:'health'}));
+ assert.equal(h.conteineres,1);assert.equal(h.revisoes,4);assert.ok(h.celulasAlocadas>0);
+ a.sheets.get('ENTRADAS').rows.pop();
+ assert.equal(a.post('admin',{action:'health'}).ok,false);
+});
+test('a fila entrega observações apenas ao perfil responsável pela etapa',()=>{
+ const a=stored();
+ ok(a.wf('doca',{kind:'create',containerId:number,to:door(),priority:'Normal',note:'Somente da etapa'}));
+ const operator=ok(a.read('operador')),yardUser=ok(a.read('patio'));
+ assert.equal(operator.db.requests[0].note,'Somente da etapa');assert.ok(yardUser.db.requests[0].restricted);
+ assert.equal(yardUser.db.requests[0].note,undefined);
+ assert.equal(ui.visibleRequests(yardUser.db.requests,yardUser.user,true,'').length,0);
+});
+test('remoção acessória jamais vira saída para a doca',()=>{
+ const a=stored(),id2='YMSU0000002';move(a,entry(a,id2),'A-01-2');
+ const id=task(a,'doca',door());
+ step(a,'operador','start',id);step(a,'operador','finish',id,{removals:[{id:id2,pos:'B-01-1'}]});
+ step(a,'patio','check',id);step(a,'doca','dockReceive',id);
+ const data=history(a),journeys=ui.journeyRows(data.events);
+ assert.equal(journeys.length,2);assert.equal(journeys.find(x=>x.id===id2).status,'No pátio');
+ assert.equal(journeys.filter(x=>x.arrived).length,1);
+ const csv=ui.movementCSV(ui.movementRows(data.events),'YMSU0000002');
+ assert.match(csv,/Remanejamento/);assert.doesNotMatch(csv,/Recebimento na doca confirmado/);
+});
+test('compatibilidade temporária com o diário da API 1.20',()=>{
+ const a=stored();toDoor(a);back(a);
+ const data=history(a),rows=ui.journeyRows(data.events);
+ const legacy=data.events.map(({routes,...e})=>e);assert.deepEqual(ui.journeyRows(legacy),rows);
+});
+test('prioridade e FIFO não misturam fila com execução em andamento',()=>{
+ const make=(id,priority,createdAt)=>({id,priority,createdAt,status:'Pendente',stage:'Operador'});
+ const tasks=[make(1,'Normal','2026-01-01'),make(2,'Crítico','2026-01-03'),make(3,'Crítico','2026-01-02'),make(4,'Urgente','2026-01-02')];
+ assert.deepEqual(ui.operationQueue(tasks,{role:'Operador'},false,()=>true).map(x=>x.id),[3,2,4,1]);
+});

@@ -1,6 +1,84 @@
-# Atlas YMS — v1.16
+# Atlas YMS 1.21
 
-YMS com base oficial Google Sheets e API Apps Script.
+O ATLAS registra a localização dos contêineres, organiza a fila do operador e acompanha as confirmações entre pátio e docas. A interface usa GitHub Pages. A API é um aplicativo da Web no Apps Script, vinculado a uma planilha privada do Google Sheets.
+
+## Atualizar uma instalação em uso
+
+1. Publique o novo `index.html`. Ele aceita tanto a API 1.20 (esquema 15) como a 1.21 (esquema 16). A interface avisa quando o relatório depende do formato antigo.
+2. Teste primeiro com uma cópia isolada e usuários de teste. Aponte apenas o cliente de homologação para a API de teste e confirme o ID da planilha de teste nas propriedades. Não copie credenciais da produção.
+3. Para a troca, pause as movimentações, termine as execuções em andamento e confira as posições. Faça uma cópia privada da planilha e preserve o projeto, a versão publicada e suas propriedades com o administrador. Registre a última revisão da aba `MOVIMENTACOES`. A exportação JSON da tela serve para consulta e não restaura o projeto.
+4. Na planilha oficial, abra **Extensões → Apps Script**. Substitua o conteúdo do arquivo do servidor por [backend/Code.gs](backend/Code.gs) no mesmo projeto e salve. **Não execute setup, setupAdmin nem recoverAdmin em uma atualização**. Mantenha o vínculo à base e as contas existentes.
+5. Execute **verificarAtlas** no editor com as movimentações pausadas. Na primeira execução, a função prepara as tabelas e reconstitui o estado. Confira no registro de execução as revisões, os contêineres, as pendências e a distribuição por tabela. A versão 1.20 já renumerada deve manter a mesma revisão. Uma instalação anterior à renumeração inclui uma revisão técnica de layout.
+6. Concluída a conferência, abra **Implantar → Gerenciar implantações → Editar → Nova versão → Implantar**. Use a mesma implantação e URL `/exec`. Retire de operação outras implantações graváveis. Publicar no GitHub não atualiza o Apps Script.
+7. Abra a URL `/exec` e confirme a versão 1.21. Atualize o site com Ctrl+F5 em cada dispositivo. Em **Minha conta → Verificar integridade da base**, confira o resultado antes de reabrir a operação. Compare o mapa, a ocupação das docas, a fila e uma amostra do relatório com as anotações físicas.
+
+A primeira requisição autenticada à base também inicializa as tabelas se ainda não existirem. Não mantenha simultaneamente o aplicativo anterior gravando no diário antigo. Um aumento do número de linhas legadas depois da migração bloqueia o novo fluxo até a reconciliação.
+
+**Em caso de incidente**, interrompa as movimentações e preserve a planilha e as propriedades. Antes da primeira gravação nova, é possível voltar à implantação anterior com a cópia anterior à migração. Após uma gravação 1.21, a versão anterior desconhece os eventos novos. Preserve-os e reconcilie as revisões antes de qualquer retorno. Não apague linhas nem limpe as propriedades para reiniciar a migração.
+
+## Como os registros são armazenados
+
+Cada revisão fica em uma única tabela de eventos, criada quando surgir o primeiro registro correspondente. A revisão mantém a ordem global. A planilha anterior é mantida como fonte histórica e deixa de receber gravações da versão 1.21. A programação continua independente em `PROGRAMACAO`.
+
+| Processo | Tabelas |
+| --- | --- |
+| Entrada e posição | ENTRADAS, ARMAZENAGENS, REMANEJAMENTOS |
+| Solicitação e execução | SOLICITACOES, INICIOS_OPERACAO, EXECUCOES_CANCELADAS, SOLICITACOES_CANCELADAS |
+| Pátio para doca | RETIRADAS_OPERADOR, SAIDAS_PATIO, CHEGADAS_DOCA |
+| Doca para pátio | SAIDAS_DOCA, RETORNOS_PATIO, ARMAZENAGENS |
+| Saída da unidade | SAIDAS_DEFINITIVAS, MOVIMENTOS_EXTERNOS |
+| Carga | TRANSBORDOS, DESCARGAS |
+| Cadastro | CADASTROS, EDICOES, CADASTRO_TIPOS, EXCLUSAO_TIPOS |
+| Auditoria e versões anteriores | ESTORNOS, LAYOUT_PATIO, REVISOES_OPERACAO, MANOBRAS_LEGADAS, CHECKS_LEGADOS, OUTROS_LEGADOS |
+
+A tabela oculta `ATLAS_ESTADO` contém os cadastros, os tipos e as solicitações em aberto. As consultas rotineiras usam esse estado. Se a revisão não mudou, o cliente reaproveita os dados. A API entrega o histórico sob demanda, em blocos de até 250 eventos. Estornos e verificações de integridade reconstroem o histórico completo sob bloqueio exclusivo.
+
+Um marcador persistente precede cada gravação. Se o processo parar entre a escrita do evento e a atualização do estado, a próxima chamada confere o evento e recompõe o estado. Divergências exigem investigação. Não ordene, exclua ou edite linhas nas tabelas. Use estornos ou uma exportação para análise. As colunas técnicas ocultas sustentam a reconstrução. Ocultar colunas ou abas não restringe o acesso aos dados.
+
+## Rastreabilidade e exportação
+
+Em **Movimentações → Realizadas**, selecione o número ou parte do número, o intervalo e o relatório. O CSV usa ponto e vírgula, UTF-8 e horário de Manaus. O período inclui os dias inicial e final. A exportação inclui todas as linhas filtradas, mesmo quando a tela exibe só as primeiras 100.
+
+- **Ciclos por contêiner** distingue entrada registrada, primeira armazenagem, retirada pelo operador, check do pátio, chegada e saída da doca, retorno confirmado, rearmazenagem e saída definitiva. Há uma linha para cada ida à doca. O ciclo final da visita recebe a saída definitiva. A entrada posterior abre outra visita. O filtro conserva todas as datas de um ciclo quando pelo menos uma de suas etapas ocorreu no período.
+- **Eventos detalhados** apresenta os horários, revisões, responsáveis e trajetos individuais. Um contêiner remanejado durante uma retirada aparece com seu próprio destino. O filtro se aplica à data do evento.
+- **Histórico** inclui operações administrativas, cancelamentos e estornos. Eventos estornados permanecem auditáveis e deixam de compor os relatórios operacionais.
+
+Datas vazias significam que não existe registro da etapa. Uma movimentação direta histórica do pátio à doca tem um único horário para os dois marcos e uma observação no CSV. A interface 1.20 usa os detalhes antigos durante a transição. Depois da migração, a origem e o destino vêm das mudanças efetivas armazenadas pelo servidor.
+
+## Conferência antes do uso
+
+| Cenário de homologação | Resultado esperado |
+| --- | --- |
+| Entrada e armazenagem | A posição só passa a ocupada após a conclusão pelo operador. |
+| Ida à doca | Operador retira, pátio confirma a saída e doca confirma o recebimento. A doca permanece reservada até o recebimento. |
+| Retorno | A doca solicita, registra a saída e confirma a entrada no pátio. O operador escolhe a posição e conclui. |
+| Saída definitiva | Retirada e confirmação são distintas. O contêiner sai da ocupação e sua visita é encerrada. |
+| Dois usuários disputam o mesmo destino | Apenas uma reserva é aceita. O outro usuário atualiza a tela. |
+| Falha de conexão | Confira a última revisão e o local físico antes de repetir uma ação. |
+| Estorno | O administrador informa o motivo. Uma etapa de transferência reaberta volta à fila correspondente. |
+| Programação e carga | Validar as datas da programação e testar uma descarga e um transbordo nas docas apropriadas. |
+
+## Limites e próximos passos
+
+- Mantenha a planilha e o editor restritos. Use contas individuais. O histórico exige administrador ou solicitante do pátio. O diagnóstico de integridade exige administrador. O mapa compartilhado continua indicando ocupações e reservas. O login usa senha temporária com troca inicial, bloqueio por tentativas, sessão por aba, 30 minutos de inatividade e máximo de 12 horas.
+- O cliente aceita apenas o script cujo hash está declarado na política de conteúdo. Não exponha credenciais no repositório ou em relatórios. Proteja os arquivos baixados. Verifique periodicamente as permissões e a revogação de usuários. O controle de acesso do aplicativo não substitui a proteção da conta Google proprietária.
+- A separação por aba facilita a consulta, mas [os limites do Sheets](https://support.google.com/drive/answer/37603?hl=pt-BR) valem para o arquivo inteiro. O aviso com 7 milhões de células alocadas é uma margem de planejamento. Monitore também tamanho do arquivo, tempo das operações e [cotas do Apps Script](https://developers.google.com/apps-script/guides/services/quotas). O aviso não arquiva ou exclui registros. O diagnóstico completo deve ser feito fora do pico.
+- Antes de uso crítico, teste a restauração de uma cópia, o tempo de login, a carga simultânea dos turnos e a conectividade dos equipamentos. O Apps Script serializa operações. Para volume alto, planeje banco transacional com índices por contêiner, visita, solicitação e data, retenção auditável e autenticação corporativa com MFA. A validação física da planta, a integração com a portaria e a conciliação com SAP permanecem atividades separadas.
+
+## Testes locais
+
+Use Node.js 20 ou posterior, sem instalar bibliotecas. Os testes usam uma planilha e sessões simuladas. Eles não acessam uma base real.
+
+```sh
+node --check < backend/Code.gs
+node tests/update-csp.cjs --check
+node --test tests/atlas.test.cjs
+```
+
+Após alterar o script incorporado no HTML, rode `node tests/update-csp.cjs` e repita as verificações.
+
+<details>
+<summary>Notas de versões anteriores, apenas para referência histórica</summary>
 
 ## Atualização v1.16 — nova planta dos blocos A, B e C
 - Bloco A: 35 pilhas principais mais 2 próximas à portaria (A-41 e A-42); B: 35 pilhas na diagonal; C: 4 pilhas junto à lateral e 1 inclinada na quina. Total 77 pilhas, 5 níveis, 385 posições lógicas. Docas 1–6, portaria, acesso e área de manobra seguem desenho esquemático. Dimensões e segurança física precisam de homologação.
@@ -146,3 +224,5 @@ A aba Pátio 3D é uma atualização exclusivamente de interface, compatível co
 
 ## Segurança
 Autenticação individual implementada em Apps Script. Homologue em ambiente separado, incluindo tempo de resposta da derivação de senha, cotas, tentativas simultâneas e revogação. Não é uma auditoria independente de segurança. Integração SAP e validação física continuam pendentes. Não altere o diário manualmente. Não compartilhe credenciais nem acesso de edição ao Apps Script.
+
+</details>
