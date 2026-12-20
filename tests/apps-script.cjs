@@ -4,7 +4,7 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 
 class Sheet {
- constructor(name,rows=[]){this.name=name;this.rows=rows;this.max=1000;this.cols=26;this.reads=0}
+ constructor(name,rows=[]){this.name=name;this.rows=rows;this.max=Math.max(1000,rows.length);this.cols=26;this.reads=0}
  getLastRow(){return this.rows.length}
  getMaxRows(){return this.max}
  getMaxColumns(){return this.cols}

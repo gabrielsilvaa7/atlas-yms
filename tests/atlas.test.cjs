@@ -233,3 +233,26 @@ test('prioridade e FIFO não misturam fila com execução em andamento',()=>{
  const tasks=[make(1,'Normal','2026-01-01'),make(2,'Crítico','2026-01-03'),make(3,'Crítico','2026-01-02'),make(4,'Urgente','2026-01-02')];
  assert.deepEqual(ui.operationQueue(tasks,{role:'Operador'},false,()=>true).map(x=>x.id),[3,2,4,1]);
 });
+test('3.100 registros, expansão de abas, estado em partes e 13 páginas de histórico',()=>{
+ const old=Array.from({length:3100},(_,i)=>{
+  const id='ATLAS'+String(i%350).padStart(6,'0'),c={...container(id),ref:'Exemplo '+i};
+  const ev={ids:[id],time:new Date(Date.UTC(2026,11,19,4,0,i)).toISOString(),action:i<350?'Cadastro':'Edição',detail:'Teste',user:'operador',cargo:[]};
+  return [i+1,ev.time,ev.action,id,ev.detail,ev.user,JSON.stringify(ev),JSON.stringify([c])];
+ });
+ const a=createAtlas(old),info=a.code.verificarAtlas(),reading=ok(a.read('patio'));
+ assert.equal(info.revisoes,3101);assert.equal(reading.db.containers.length,350);
+ const data=history(a);
+ assert.equal(Math.ceil(data.events.length/250),13);
+ assert.equal(ui.journeyRows(data.events).length,350);assert.equal(a.read('patio').db.events.length,0);
+ assert.ok(a.sheets.get('ATLAS_ESTADO').rows.length>2);
+});
+test('transbordo 3 para 4 movimenta a carga sem alterar o endereço dos dois contêineres',()=>{
+ const a=createAtlas();
+ const orig={...container('T_ORIG'),...door('3'),type:'Origem',cargoCategory:'PCB'};
+ const vix={...container('T_VIX'),...door('4')};
+ for(const c of [orig,vix])ok(a.send('doca',{ids:[c.id],action:'Cadastro',detail:'Entrada',cargo:[]},[c]));
+ const transfer=ok(a.send('patio',{ids:[orig.id,vix.id],action:'Transbordo',detail:'transbordo',cargo:[]},[{...orig,cargoCategory:''},{...vix,cargoCategory:'PCB'}]));
+ assert.equal(transfer.db.containers.find(c=>c.id===vix.id).cargoCategory,'PCB');
+ assert.equal(a.code.verificarAtlas().porTabela.TRANSBORDOS,1);
+ assert.equal(history(a).events[0].routes.length,0);
+});
