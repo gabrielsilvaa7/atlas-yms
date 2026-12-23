@@ -41,7 +41,7 @@ test('política CSP corresponde ao script real e aos comandos da página',()=>{
 });
 test('sem sessão, com senha provisória e com perfil de consulta, acessos são limitados',()=>{
  const a=createAtlas();
- assert.equal(a.code.doGet().version,'1.21');
+ assert.equal(a.code.doGet().version,'1.22');
  for(const action of ['read','history','commit','listUsers','planRead'])assert.equal(a.post('',{action}).code,'AUTH');
  assert.equal(a.post('operador',{action:'history'}).code,'FORBIDDEN');
  assert.equal(a.post('doca',{action:'history'}).code,'FORBIDDEN');
@@ -255,4 +255,107 @@ test('transbordo 3 para 4 movimenta a carga sem alterar o endereço dos dois con
  assert.equal(transfer.db.containers.find(c=>c.id===vix.id).cargoCategory,'PCB');
  assert.equal(a.code.verificarAtlas().porTabela.TRANSBORDOS,1);
  assert.equal(history(a).events[0].routes.length,0);
+});
+function unload(a,c,user='patio'){
+ return a.send(user,{ids:[c.id],action:'Descarga',detail:'Descarga de teste',cargo:c.cargo},
+  [{...c,cargo:[],cargoCategory:'',ref:c.type==='Origem'?c.ref:''}]);
+}
+test('cada doca recebe carga do pátio pelo operador, confirma a chegada e permite uma descarga',()=>{
+ for(const d of ['1','2','3','4','5','6']){
+  const a=createAtlas(),c={...container(),type:d==='4'?'Origem':'VIX',cargoCategory:'PCB',ref:'Teste '+d};
+  const r=ok(a.send('patio',{action:'Entrada com solicitação',to:yard(),ids:[number],cargo:[]},[c]));
+  const stored=move(a,r.db.requests[0].id).db.containers[0];
+  ui.open(a.read().db);
+  for(const type of ['Origem','VIX']){
+   assert.equal(ui.dockEligible({...stored,type},d),true);
+   assert.doesNotThrow(()=>ui.checkPlace('Doca','',d,c.id,type,[],c.cargoCategory));
+  }
+  assert.equal(ui.canUnload(stored),false);
+  assert.equal(unload(a,stored).ok,false);
+  toDoor(a,d);
+  const arrived=ok(a.read()).db.containers[0];assert.equal(arrived.dock,d);
+  ui.open(a.read().db);assert.equal(ui.canUnload(arrived),true);
+  assert.equal(unload(a,arrived,'operador').ok,false);
+  const res=ok(unload(a,arrived)),empty=res.db.containers[0];
+  assert.deepEqual(empty,{...arrived,cargoCategory:'',ref:c.type==='Origem'?c.ref:''});
+  assert.equal(ui.canUnload(empty),false);assert.equal(unload(a,empty).ok,false);
+  assert.equal(a.code.verificarAtlas().porTabela.DESCARGAS,1);
+  const e=history(a).events[0];assert.equal(e.action,'Descarga');assert.equal(e.cargoCategory,'PCB');
+  assert.deepEqual(ok(undo(a,res.revision)).db.containers[0],arrived);
+ }
+});
+test('descarga integral preserva a fábrica, os materiais no histórico e a proteção da solicitação ativa',()=>{
+ const a=createAtlas(),cargo=[{code:'P1',desc:'Material',um:'UN',qty:4}];
+ const factory={...container('FAB','Fábrica'),cargo},atDock={...container(),...door('4'),cargo};
+ for(const c of [factory,atDock])ok(a.send('patio',{ids:[c.id],action:'Cadastro',detail:'Entrada',cargo},[c]));
+ ui.open(a.read().db);
+ assert.equal(ui.canUnload(factory),true);ok(unload(a,factory));
+ assert.deepEqual(history(a).events[0].cargo,cargo);
+ assert.equal(ui.canUnload(atDock),true);
+ assert.equal(ui.canUnload({...atDock,dock:'7'}),false);
+ task(a,'doca',yard());ui.open(a.read().db);
+ assert.equal(ui.canUnload(atDock),false);assert.equal(unload(a,atDock).ok,false);
+ assert.equal(a.code.verificarAtlas().porTabela.DESCARGAS,1);
+});
+test('admitir carga nas docas 3 e 4 mantém as condições de transbordo e de entrada de vazios',()=>{
+ const a=createAtlas(),vix={...container('VIX3'),...door('3')},orig={...container('ORIG4'),...door('4'),type:'Origem'};
+ const register=c=>a.send('doca',{ids:[c.id],action:'Cadastro',detail:'Entrada',cargo:[]},[c]);
+ ui.open(a.read().db);
+ for(const c of [vix,orig]){
+  assert.equal(register(c).ok,false);
+  assert.equal(ui.dockEligible({...c,...yard('A-01-1')},c.dock),false);
+  assert.throws(()=>ui.checkPlace('Doca','',c.dock,c.id,c.type,[]));
+ }
+ ok(register({...vix,cargoCategory:'PCB'}));
+ const receiver={...container('VIX4'),...door('4')};ok(register(receiver));
+ assert.equal(a.send('patio',{ids:[vix.id,receiver.id],action:'Transbordo',detail:'Teste',cargo:[]},[vix,{...receiver,cargoCategory:'PCB'}]).ok,false);
+ assert.equal(a.read().db.containers.find(c=>c.id===receiver.id).cargoCategory,'');
+});
+function mapButtons(filters={}){
+ for(const key of ['level','block','yardStatus','yardCargo','yardType'])ui.input(key,filters[key]||'');
+ ui.renderYard();
+ return new Map([...ui.element('map').innerHTML.matchAll(/<button [^>]*data-pos="([^"]+)"[^>]*>/g)].map(m=>[m[1],m[0]]));
+}
+test('planta tem 77 pilhas, cinco níveis e a mesma orientação de setores da vista superior',()=>{
+ const piles=ui.PLAN_PILES;
+ assert.equal(piles.length,77);
+ assert.equal(new Set(piles.map(p=>p.address)).size,77);
+ const keys=({address,sector,angle,col,row})=>({address,sector,angle,col,row});
+ assert.deepEqual(piles.map(keys),ui.y3piles().map(keys));
+ const p=id=>piles.find(x=>x.address===id);
+ assert.ok(p('A-01').x<p('A-02').x&&p('A-02').x<p('A-03').x);
+ assert.ok(p('A-03').z>p('A-31').z);
+ assert.ok(p('B-01').z>p('B-07').z&&p('B-01').z<p('B-29').z);
+ assert.ok(p('C-01').x===p('C-04').x&&p('C-04').z<p('C-05').z&&p('C-05').angle<0);
+ ui.open(createAtlas().read().db);
+ const all=mapButtons();assert.equal(all.size,385);
+ assert.equal(ui.element('map').innerHTML.match(/class="yard-level"/g).length,5);
+ for(const pile of piles)for(let level=1;level<=5;level++){
+  const id=pile.address+'-'+level;assert.ok(all.has(id),id);
+  assert.match(all.get(id),level===1?/data-action="slot"/:/data-action="blocked-slot"/);
+ }
+ assert.equal(ui.element('yardDocks').innerHTML.match(/class="dock yarddock/g).length,6);
+ assert.equal(mapButtons({block:'C',level:'1'}).size,5);
+ assert.equal(mapButtons({level:'1',yardStatus:'blocked'}).size,0);
+});
+test('mapa de alocação só ativa destinos válidos e preserva as coordenadas ao filtrar',()=>{
+ const a=stored(),resId=entry(a,'RESERVA');step(a,'outro','start',resId,{pos:'C-05-1'});
+ const id=entry(a,'CARGA'),{user,db}=a.read('operador');
+ ui.open(db,user,id);const all=mapButtons();
+ assert.equal(ui.element('yardDockPanel').hidden,true);
+ const enabled=[...all].filter(([,s])=>!s.includes(' disabled')).map(([p])=>p);
+ assert.deepEqual(enabled.sort(),ui.availablePositions('CARGA').sort());
+ for(const [pos,button] of all){
+  assert.ok(button.includes('data-action="allocation-slot" data-id="'+pos+'"'));
+ }
+ assert.match(all.get('A-01-1'),/ disabled/);assert.match(all.get('A-01-2'),/allocation-eligible/);
+ assert.match(all.get('A-01-3'),/ disabled/);assert.match(all.get('C-05-1'),/hold.* disabled/);
+ const free=mapButtons({block:'A',yardStatus:'free'});
+ assert.equal(free.size,37);assert.equal(free.get('A-01-2'),all.get('A-01-2'));
+ assert.equal(mapButtons({yardStatus:'reserved'}).size,1);
+ ui.open(db,user,id,false);assert.ok([...mapButtons().values()].every(s=>s.includes(' disabled')));
+ ui.open(db);assert.match(mapButtons({yardStatus:'occupied'}).get('A-01-1'),/data-action="detail"/);
+ assert.match(mapButtons({yardStatus:'reserved'}).get('C-05-1'),/data-action="reserved"/);
+ step(a,'operador','start',id,{pos:'A-01-2'});
+ assert.equal(step(a,'operador','finish',id).db.containers.find(c=>c.id==='CARGA').pos,'A-01-2');
 });

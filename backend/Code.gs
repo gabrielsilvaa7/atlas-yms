@@ -1,4 +1,4 @@
-/** Atlas YMS v1.21 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
+/** Atlas YMS v1.22 — Google Sheets journal backend. Bound to a dedicated spreadsheet. */
 const TAB='MOVIMENTACOES';
 const HEAD=['Revisão','Data/hora UTC','Operação','Contêiner(es)','Detalhe','Responsável informado','Evento JSON','Alterações JSON'];
 const TYPE_ROLES=['VIX','Origem','Outro'];
@@ -25,6 +25,7 @@ function validateDeleteType(db,e,changes,u){
  return {time:'',action:'Exclusão de tipo',ids:[],detail:'Tipo excluído: '+t.name+' · Fluxo: '+roleLabel(t.role),user:u.name+' ('+u.login+')',cargo:[],typeName:t.name,role:t.role};
 }
 const DESTS=['Entrada','Saída','Pátio','Doca','Fábrica'];
+const DOCK_IDS=['1','2','3','4','5','6'];
 const LOCS=DESTS.concat(['Porto','Em trânsito','Devolvido','Área de transferência']);
 function hasCargo(c){return !!(c.cargo.length||c.cargoCategory);}
 function receiver(db,c){return ['VIX','Outro'].includes(roleOf(db,c.type));}
@@ -40,7 +41,7 @@ function setup(){
 }
 function rotateKey(){throw Error('A chave compartilhada foi desativada. Use login individual.');}
 function reply(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
-function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.21',message:'API disponível. Login individual obrigatório.'});}
+function doGet(){return reply({ok:true,service:'Atlas YMS',version:'1.22',message:'API disponível. Login individual obrigatório.'});}
 
 /* Autenticação individual. Credenciais e sessões em Script Properties, nunca na planilha. */
 const USER_PREFIX='ATLAS_USER_', AUTH_ROLES=['Administrador','Operador','Solicitante'];
@@ -560,8 +561,13 @@ function legacyYardPending(db){return db.containers.some(c=>c.loc==='Pátio'&&le
 
 function slot(p){return newSlot(p)||legacySlot(p);}
 
-function validContainer(db,c){return c&&Object.keys(c).sort().join(',')==='cargo,cargoCategory,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&!!roleOf(db,c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&txt(c.cargoCategory,100)&&c.cargoCategory===normalizedCategory(c.cargoCategory)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?['1','2','3','4','5','6'].includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||roleOf(db,c.type)==='Origem')&&(c.loc!=='Devolvido'||(roleOf(db,c.type)==='Origem'&&!hasCargo(c)));}
-function placement(db,c){if(c.loc==='Doca'&&c.dock==='3')must(roleOf(db,c.type)==='Origem'&&hasCargo(c),'Doca 3: origem com carga.');if(c.loc==='Doca'&&c.dock==='4')must(receiver(db,c)&&!hasCargo(c),'Doca 4: VIX ou operador vazio.');}
+function validContainer(db,c){return c&&Object.keys(c).sort().join(',')==='cargo,cargoCategory,demDue,dock,id,loc,portDue,pos,ref,type'&&txt(c.id,100)&&c.id.trim()&&!!roleOf(db,c.type)&&LOCS.includes(c.loc)&&txt(c.pos,10)&&txt(c.dock,1)&&cargo(c.cargo)&&txt(c.cargoCategory,100)&&c.cargoCategory===normalizedCategory(c.cargoCategory)&&date(c.portDue)&&date(c.demDue)&&txt(c.ref,500)&&(c.loc==='Pátio'?slot(c.pos):c.pos==='')&&(c.loc==='Doca'?DOCK_IDS.includes(c.dock):c.dock==='')&&(c.loc!=='Porto'||roleOf(db,c.type)==='Origem')&&(c.loc!=='Devolvido'||(roleOf(db,c.type)==='Origem'&&!hasCargo(c)));}
+function placement(db,c){
+ // Toda doca pode receber carga para descarga. O transbordo tem validação própria.
+ if(c.loc!=='Doca'||hasCargo(c))return;
+ must(c.dock!=='3','A doca 3 recebe contêineres com carga.');
+ if(c.dock==='4')must(receiver(db,c),'Contêiner vazio na doca 4 deve ser VIX ou do operador logístico.');
+}
 const ENTRY_CATEGORIES=['Matéria-Prima','Ativo','PCB','Produto Acabado'];
 function validateEntryFields(db,c,old){
  if(!old||c.cargoCategory!==old.cargoCategory)must(ENTRY_CATEGORIES.includes(c.cargoCategory)||plain(c.cargoCategory,20),'Categoria de carga: outros aceita até 20 caracteres.');
@@ -578,7 +584,7 @@ function validateOperation(db,e,changes){
  case 'Edição':if(a){newFieldsSafe(b,a);validateEntryFields(db,b,a);}must(e.ids.length===1&&a&&unchanged(a,b,['ref','portDue','demDue','cargoCategory'])&&!e.cargo.length,'Edição inválida.');if(hasCargo(a)!==hasCargo(b))placement(db,b);break;
  case 'Movimentação':must(e.ids.length===1&&a&&a.loc!=='Devolvido'&&DESTS.includes(b.loc)&&(a.loc!=='Saída'||b.loc==='Entrada')&&unchanged(a,b,['loc','pos','dock'])&&!e.cargo.length&&!eq([a.loc,a.pos,a.dock],[b.loc,b.pos,b.dock]),'Movimentação inválida.');placement(db,b);break;
  case 'Transbordo':{const c=old(e.ids[1]),d=next(e.ids[1]);if(c&&d&&!eq(d.ref,c.ref)&&!eq(d.ref,a?.ref))must(plain(d.ref,500),'Referência inválida.');must(e.ids.length===2&&a&&c&&roleOf(db,a.type)==='Origem'&&receiver(db,c)&&a.loc==='Doca'&&a.dock==='3'&&c.loc==='Doca'&&c.dock==='4'&&hasCargo(a)&&!hasCargo(c)&&unchanged(a,b,['cargo','cargoCategory'])&&unchanged(c,d,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(d.cargo,a.cargo)&&d.cargoCategory===a.cargoCategory&&eq(e.cargo,a.cargo),'Transbordo inválido.');break;}
- case 'Descarga':must(e.ids.length===1&&a&&hasCargo(a)&&(a.loc==='Fábrica'||(a.loc==='Doca'&&['5','6'].includes(a.dock)))&&unchanged(a,b,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(e.cargo,a.cargo)&&(receiver(db,a)?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
+ case 'Descarga':must(e.ids.length===1&&a&&hasCargo(a)&&(a.loc==='Fábrica'||(a.loc==='Doca'&&DOCK_IDS.includes(a.dock)))&&unchanged(a,b,['cargo','cargoCategory','ref'])&&!hasCargo(b)&&eq(e.cargo,a.cargo)&&(receiver(db,a)?b.ref==='':b.ref===a.ref),'Descarga inválida.');break;
  default:must(false,'Operação não permitida.');
  }
  const occupied=new Set();const all=db.containers.filter(c=>!e.ids.includes(c.id)).concat(changes);for(const c of all){const p=c.loc==='Pátio'?'P'+c.pos:c.loc==='Doca'?'D'+c.dock:'';must(!p||!occupied.has(p),'Posição ou doca já ocupada.');if(p)occupied.add(p);}
@@ -762,7 +768,7 @@ function workflow(db,cmd,u){
   must(WF_PRIORITY.includes(cmd.priority)&&plain(cmd.note,500),'Informe a criticidade e uma observação válida.');
   const to=cmd.to;
   const allowed=c.loc==='Doca'||c.loc==='Área de transferência'?['Pátio','Saída']:c.loc==='Entrada'?['Pátio','Doca']:['Pátio','Doca','Saída'];
-  must(to&&allowed.includes(to.loc)&&to.pos===''&&(to.loc==='Doca'?['1','2','3','4','5','6'].includes(to.dock):to.dock===''),'Destino inválido; a posição será escolhida pelo operador.');
+  must(to&&allowed.includes(to.loc)&&to.pos===''&&(to.loc==='Doca'?DOCK_IDS.includes(to.dock):to.dock===''),'Destino inválido; a posição será escolhida pelo operador.');
   if(to.loc==='Doca')wfDestination(db,c,to,'',true);
   const estimate=removalEstimate(db.containers,c);
   r={id:Utilities.getUuid(),flowVersion:3,containerId:c.id,from:wfPlace(c),to:{loc:to.loc,pos:'',dock:to.dock},priority:cmd.priority,note:cmd.note,createdAt:now,requestedBy:u.login,requester:person,stage:pendingStage(c,to),status:'Pendente',assignedTo:'',assignee:'',startedAt:'',updatedAt:now,handoverAt:'',completedAt:'',initialRemovals:estimate.count,initialAbove:estimate.above,initialFront:estimate.front};

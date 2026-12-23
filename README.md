@@ -1,16 +1,23 @@
-# Atlas YMS 1.21
+# Atlas YMS 1.22
 
 O ATLAS registra a localização dos contêineres, organiza a fila do operador e acompanha as confirmações entre pátio e docas. A interface usa GitHub Pages. A API é um aplicativo da Web no Apps Script, vinculado a uma planilha privada do Google Sheets.
 
-## Atualizar uma instalação em uso
+## Descarga e alocação na versão 1.22
 
-1. Publique o novo `index.html`. Ele aceita tanto a API 1.20 (esquema 15) como a 1.21 (esquema 16). A interface avisa quando o relatório depende do formato antigo.
+- A fábrica e as docas 1 a 6 aceitam descarga integral. Em Movimentações, o administrador ou solicitante do pátio seleciona o contêiner com carga e confere o local na confirmação. O registro conserva o endereço e o histórico da carga. A baixa no SAP continua separada.
+- Todas as docas podem receber contêineres carregados. O transbordo continua exclusivo da origem carregada na doca 3 para VIX ou operador logístico vazio na doca 4. Permanecem as restrições de entrada de vazios e os bloqueios por ocupação, reserva ou solicitação pendente.
+- Ao solicitar a alocação, o operador vê a planta no menor nível com posição elegível. A planta segue a orientação da vista superior do Pátio 3D. As fileiras são mais largas para facilitar o toque. Cada nível tem 77 pilhas e os filtros conservam seus lugares. É possível ampliar e navegar pela miniatura quando a planta ultrapassa a largura da tela. O operador confirma o endereço completo antes de iniciar.
+- A atualização da versão 1.21 mantém o esquema 16 e os endereços existentes. Preserve a implantação anterior, publique o servidor 1.22 na mesma URL e atualize o site. Essa atualização dispensa migração, renumeração e funções de configuração.
+
+## Migração de instalações anteriores à versão 1.21
+
+1. Prepare o novo `index.html`. A interface ainda pode ler o relatório antigo do esquema 15. Para liberar a descarga em todas as docas, publique a API 1.22 antes de atualizar o site.
 2. Teste primeiro com uma cópia isolada e usuários de teste. Aponte apenas o cliente de homologação para a API de teste e confirme o ID da planilha de teste nas propriedades. Não copie credenciais da produção.
 3. Para a troca, pause as movimentações, termine as execuções em andamento e confira as posições. Faça uma cópia privada da planilha e preserve o projeto, a versão publicada e suas propriedades com o administrador. Registre a última revisão da aba `MOVIMENTACOES`. A exportação JSON da tela serve para consulta e não restaura o projeto.
 4. Na planilha oficial, abra **Extensões → Apps Script**. Substitua o conteúdo do arquivo do servidor por [backend/Code.gs](backend/Code.gs) no mesmo projeto e salve. **Não execute setup, setupAdmin nem recoverAdmin em uma atualização**. Mantenha o vínculo à base e as contas existentes.
 5. Execute **verificarAtlas** no editor com as movimentações pausadas. Na primeira execução, a função prepara as tabelas e reconstitui o estado. Confira no registro de execução as revisões, os contêineres, as pendências e a distribuição por tabela. A versão 1.20 já renumerada deve manter a mesma revisão. Uma instalação anterior à renumeração inclui uma revisão técnica de layout.
 6. Concluída a conferência, abra **Implantar → Gerenciar implantações → Editar → Nova versão → Implantar**. Use a mesma implantação e URL `/exec`. Retire de operação outras implantações graváveis. Publicar no GitHub não atualiza o Apps Script.
-7. Abra a URL `/exec` e confirme a versão 1.21. Atualize o site com Ctrl+F5 em cada dispositivo. Em **Minha conta → Verificar integridade da base**, confira o resultado antes de reabrir a operação. Compare o mapa, a ocupação das docas, a fila e uma amostra do relatório com as anotações físicas.
+7. Abra a URL `/exec` e confirme a versão 1.22. Publique o site e atualize com Ctrl+F5 em cada dispositivo. Em **Minha conta → Verificar integridade da base**, confira o resultado antes de reabrir a operação. Compare o mapa, a ocupação das docas, a fila e uma amostra do relatório com as anotações físicas.
 
 A primeira requisição autenticada à base também inicializa as tabelas se ainda não existirem. Não mantenha simultaneamente o aplicativo anterior gravando no diário antigo. Um aumento do número de linhas legadas depois da migração bloqueia o novo fluxo até a reconciliação.
 
@@ -56,7 +63,7 @@ Datas vazias significam que não existe registro da etapa. Uma movimentação di
 | Dois usuários disputam o mesmo destino | Apenas uma reserva é aceita. O outro usuário atualiza a tela. |
 | Falha de conexão | Confira a última revisão e o local físico antes de repetir uma ação. |
 | Estorno | O administrador informa o motivo. Uma etapa de transferência reaberta volta à fila correspondente. |
-| Programação e carga | Validar as datas da programação e testar uma descarga e um transbordo nas docas apropriadas. |
+| Programação e carga | Validar as datas da programação e testar a descarga nas seis docas e o transbordo da doca 3 para a 4. |
 
 ## Limites e próximos passos
 

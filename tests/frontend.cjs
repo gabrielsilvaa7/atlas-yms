@@ -11,7 +11,11 @@ const document={
 };
 const ui=Function('document','window',script.slice(0,script.indexOf("renderNav();$('nav').addEventListener"))+
  `return {joinHistory,journeyRows,journeyCSV,movementRows,movementCSV,movementDay,localStamp,operationQueue,
+  dockEligible,canUnload,checkPlace,PLAN_PILES,y3piles,renderYard,availablePositions,
   visibleRequests,selectedReport,renderMovementReport,backupError,uiActions,csvCell,
-  open(data){db=data;reportCache=null;remoteReady=true;revision=db.events.length;currentUser={role:'Administrador'}},
+  open(data,user={role:'Administrador'},taskId=null,connected=true){
+   db=data;reportCache=null;remoteReady=connected;revision=db.events.length;currentUser=user;
+   allocationMap=taskId?{id:taskId,login:user.login}:null;
+  },
   input(id,text){$(id).value=text},element:$};`)(document,{matchMedia:()=>({matches:false})});
 module.exports={ui,html,script};
