@@ -1,6 +1,10 @@
-# Atlas YMS 1.23
+# Atlas YMS 1.24
 
 O ATLAS registra a localização dos contêineres, organiza a fila do operador e acompanha as confirmações entre pátio e docas. A interface usa GitHub Pages. A API é um aplicativo da Web no Apps Script, vinculado a uma planilha privada do Google Sheets.
+
+## Nível inicial da planta na versão 1.24
+
+O Mapa do Pátio abre no nível 1 pelo menu e pela fila do operador. Limpar filtros também retorna ao nível 1. A busca por posições disponíveis e a atualização de dados mantêm o nível selecionado, inclusive a opção Todos os níveis. Quando o nível em exibição está cheio, a tela de alocação indica outro nível com vaga. A API permanece na versão 1.22.
 
 ## Planta de posições na versão 1.23
 
@@ -13,7 +17,7 @@ O ATLAS registra a localização dos contêineres, organiza a fila do operador e
 
 - A fábrica e as docas 1 a 6 aceitam descarga integral. Em Movimentações, o administrador ou solicitante do pátio seleciona o contêiner com carga e confere o local na confirmação. O registro conserva o endereço e o histórico da carga. A baixa no SAP continua separada.
 - Todas as docas podem receber contêineres carregados. O transbordo continua exclusivo da origem carregada na doca 3 para VIX ou operador logístico vazio na doca 4. Permanecem as restrições de entrada de vazios e os bloqueios por ocupação, reserva ou solicitação pendente.
-- Ao solicitar a alocação, o operador vê a planta no menor nível com posição elegível. Cada nível tem 77 pilhas e os filtros conservam seus lugares. É possível ampliar e navegar pela miniatura quando a planta ultrapassa a largura da tela. O operador confirma o endereço completo antes de iniciar.
+- Cada nível tem 77 pilhas e os filtros conservam seus lugares. É possível ampliar e navegar pela miniatura quando a planta ultrapassa a largura da tela. O operador confirma o endereço completo antes de iniciar.
 - A atualização da versão 1.21 mantém o esquema 16 e os endereços existentes. Preserve a implantação anterior, publique o servidor 1.22 na mesma URL e atualize o site. Essa atualização dispensa migração, renumeração e funções de configuração.
 
 ## Migração de instalações anteriores à versão 1.21

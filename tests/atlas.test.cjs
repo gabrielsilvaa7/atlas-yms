@@ -316,6 +316,30 @@ function mapButtons(filters={}){
  ui.renderYard();
  return new Map([...ui.element('map').innerHTML.matchAll(/<button [^>]*data-pos="([^"]+)"[^>]*>/g)].map(m=>[m[1],m[0]]));
 }
+test('abrir o mapa e limpar filtros mostram apenas o nível 1, sem desfazer escolhas durante a consulta',()=>{
+ ui.open(stored().read().db);
+ const levels=()=>Array.from(ui.element('map').innerHTML.matchAll(/data-level="(\d)"/g),m=>m[1]);
+ ui.input('level','');ui.openYard();
+ assert.equal(ui.element('level').value,'1');assert.deepEqual(levels(),['1']);
+ ui.uiActions.get('findFreeSlots')();assert.deepEqual(levels(),['1']);
+ ui.input('level','2');ui.renderYard();ui.uiActions.get('findFreeSlots')();
+ assert.deepEqual(levels(),['2']);assert.equal(ui.element('yardStatus').value,'free');
+ ui.uiActions.get('resetYardFilters')();assert.deepEqual(levels(),['1']);
+ ui.input('level','');ui.renderYard();assert.deepEqual(levels(),['1','2','3','4','5']);
+ ui.input('level','5');ui.renderYard();assert.deepEqual(levels(),['5']);
+ ui.openYard();assert.deepEqual(levels(),['1']);
+});
+test('operador começa pelo nível 1 mesmo com todas as bases ocupadas',()=>{
+ const a=createAtlas(),taskId=entry(a),{db,user}=a.read('operador');
+ for(const {address} of ui.PLAN_PILES)db.containers.push({...container('TESTE-'+address),...yard(address+'-1')});
+ ui.open(db,user);ui.input('level','4');ui.input('block','B');ui.openYard(taskId);
+ assert.equal(ui.element('level').value,'1');assert.equal(ui.element('block').value,'');
+ assert.match(ui.element('allocationHint').textContent,/Selecione o nível 2/);
+ assert.doesNotMatch(ui.element('map').innerHTML,/data-level="[2345]"|allocation-eligible/);
+ ui.input('level','2');ui.renderYard();
+ assert.equal(ui.element('map').innerHTML.match(/allocation-eligible/g).length,77);
+ assert.equal(ui.element('level').value,'2');
+});
 test('planta tem 77 pilhas, cinco níveis e a mesma orientação de setores da vista superior',()=>{
  const piles=ui.PLAN_PILES;
  assert.equal(piles.length,77);
