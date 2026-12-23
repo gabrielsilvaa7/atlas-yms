@@ -1,12 +1,19 @@
-# Atlas YMS 1.22
+# Atlas YMS 1.23
 
 O ATLAS registra a localização dos contêineres, organiza a fila do operador e acompanha as confirmações entre pátio e docas. A interface usa GitHub Pages. A API é um aplicativo da Web no Apps Script, vinculado a uma planilha privada do Google Sheets.
+
+## Planta de posições na versão 1.23
+
+- A planta usa as mesmas coordenadas, inclinações e dimensões da vista superior do Pátio 3D. O centro da área de manobra fica livre. Cada pilha mostra o endereço e a cor do tipo de contêiner. Toque em uma posição ocupada para consultar o número e os detalhes, inclusive durante a escolha de uma posição pelo operador.
+- O ícone de quatro cantos abre a planta em tela cheia. Use o mesmo botão ou Esc para sair. O seletor de nível permanece disponível. Em dispositivos sem suporte à tela cheia nativa, a planta ocupa a janela do navegador.
+- Para selecionar por toque, use a lupa ou toque na miniatura sobre o setor desejado. No zoom, o lado menor de cada posição mede pelo menos 44 pixels CSS. As mesmas regras de ocupação, reserva, apoio e confirmação continuam válidas.
+- Esta versão atualiza apenas a interface. Mantenha a API 1.22 e o esquema 16. A instalação não requer migração nem alteração das posições.
 
 ## Descarga e alocação na versão 1.22
 
 - A fábrica e as docas 1 a 6 aceitam descarga integral. Em Movimentações, o administrador ou solicitante do pátio seleciona o contêiner com carga e confere o local na confirmação. O registro conserva o endereço e o histórico da carga. A baixa no SAP continua separada.
 - Todas as docas podem receber contêineres carregados. O transbordo continua exclusivo da origem carregada na doca 3 para VIX ou operador logístico vazio na doca 4. Permanecem as restrições de entrada de vazios e os bloqueios por ocupação, reserva ou solicitação pendente.
-- Ao solicitar a alocação, o operador vê a planta no menor nível com posição elegível. A planta segue a orientação da vista superior do Pátio 3D. As fileiras são mais largas para facilitar o toque. Cada nível tem 77 pilhas e os filtros conservam seus lugares. É possível ampliar e navegar pela miniatura quando a planta ultrapassa a largura da tela. O operador confirma o endereço completo antes de iniciar.
+- Ao solicitar a alocação, o operador vê a planta no menor nível com posição elegível. Cada nível tem 77 pilhas e os filtros conservam seus lugares. É possível ampliar e navegar pela miniatura quando a planta ultrapassa a largura da tela. O operador confirma o endereço completo antes de iniciar.
 - A atualização da versão 1.21 mantém o esquema 16 e os endereços existentes. Preserve a implantação anterior, publique o servidor 1.22 na mesma URL e atualize o site. Essa atualização dispensa migração, renumeração e funções de configuração.
 
 ## Migração de instalações anteriores à versão 1.21

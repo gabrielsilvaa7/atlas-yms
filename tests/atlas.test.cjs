@@ -320,8 +320,7 @@ test('planta tem 77 pilhas, cinco níveis e a mesma orientação de setores da v
  const piles=ui.PLAN_PILES;
  assert.equal(piles.length,77);
  assert.equal(new Set(piles.map(p=>p.address)).size,77);
- const keys=({address,sector,angle,col,row})=>({address,sector,angle,col,row});
- assert.deepEqual(piles.map(keys),ui.y3piles().map(keys));
+ assert.deepEqual(piles,ui.y3piles());
  const p=id=>piles.find(x=>x.address===id);
  assert.ok(p('A-01').x<p('A-02').x&&p('A-02').x<p('A-03').x);
  assert.ok(p('A-03').z>p('A-31').z);
@@ -343,19 +342,117 @@ test('mapa de alocação só ativa destinos válidos e preserva as coordenadas a
  const id=entry(a,'CARGA'),{user,db}=a.read('operador');
  ui.open(db,user,id);const all=mapButtons();
  assert.equal(ui.element('yardDockPanel').hidden,true);
- const enabled=[...all].filter(([,s])=>!s.includes(' disabled')).map(([p])=>p);
+ const enabled=[...all].filter(([,s])=>s.includes('data-action="allocation-slot"')&&!s.includes(' disabled')).map(([p])=>p);
  assert.deepEqual(enabled.sort(),ui.availablePositions('CARGA').sort());
  for(const [pos,button] of all){
-  assert.ok(button.includes('data-action="allocation-slot" data-id="'+pos+'"'));
+  const action=pos==='A-01-1'?'yard-detail':'allocation-slot';
+  assert.ok(button.includes('data-action="'+action+'" data-id="'+pos+'"'));
  }
- assert.match(all.get('A-01-1'),/ disabled/);assert.match(all.get('A-01-2'),/allocation-eligible/);
+ assert.doesNotMatch(all.get('A-01-1'),/ disabled|allocation-eligible/);
+ assert.match(all.get('A-01-2'),/allocation-eligible/);
+ const before=JSON.stringify(db);
+ ui.inspectYardPosition('A-01-1');
+ assert.equal(ui.element('detailTitle').textContent,number);
+ assert.equal(JSON.stringify(db),before);
+ ui.element('detailDialog').close();
  assert.match(all.get('A-01-3'),/ disabled/);assert.match(all.get('C-05-1'),/hold.* disabled/);
  const free=mapButtons({block:'A',yardStatus:'free'});
  assert.equal(free.size,37);assert.equal(free.get('A-01-2'),all.get('A-01-2'));
  assert.equal(mapButtons({yardStatus:'reserved'}).size,1);
  ui.open(db,user,id,false);assert.ok([...mapButtons().values()].every(s=>s.includes(' disabled')));
- ui.open(db);assert.match(mapButtons({yardStatus:'occupied'}).get('A-01-1'),/data-action="detail"/);
+ ui.open(db);assert.match(mapButtons({yardStatus:'occupied'}).get('A-01-1'),/data-action="yard-detail"/);
  assert.match(mapButtons({yardStatus:'reserved'}).get('C-05-1'),/data-action="reserved"/);
  step(a,'operador','start',id,{pos:'A-01-2'});
  assert.equal(step(a,'operador','finish',id).db.containers.find(c=>c.id==='CARGA').pos,'A-01-2');
+});
+test('planta só revela a numeração após consulta e preserva as cores dos três tipos',()=>{
+ const data=createAtlas().read().db;
+ data.types.push({name:'Operador Logístico',role:'Outro'});
+ const samples=[['VIX','vix','A-01-1'],['Origem','origin','B-15-1'],['Operador Logístico','other','C-04-1']];
+ data.containers=samples.map(([type,_,pos],i)=>({...container('YMSU888888'+i),type,...yard(pos)}));
+ ui.open(data);
+ const buttons=mapButtons({level:'1'});
+ for(const [i,[type,color,pos]] of samples.entries()){
+  const c=data.containers[i],map=ui.element('map').innerHTML;
+  assert.ok(!map.includes(c.id));
+  assert.ok(buttons.get(pos).includes('class="yard-cell '+color+'"'));
+  assert.ok(buttons.get(pos).includes('Ocupada · '+type));
+  assert.ok(map.includes(buttons.get(pos)+pos+'</button>'));
+  ui.inspectYardPosition(pos);
+  assert.ok(ui.element('detailDialog').open);
+  assert.equal(ui.element('detailTitle').textContent,c.id);
+  ui.element('detailDialog').close();
+ }
+});
+test('todas as pilhas têm o centro, ângulo e dimensões do 3D, inclusive no zoom para toque',()=>{
+ ui.open(createAtlas().read().db);
+ const buttons=mapButtons({level:'1'}),[x0,z0,w,h]=ui.PLAN_BOUNDS;
+ const zoom=Number(html.match(/#map\.enlarged \.yard-level\{min-width:max\((\d+)px/)[1]);
+ const near=(a,b)=>assert.ok(Math.abs(a-b)<.0001,a+' ≠ '+b);
+ for(const p of ui.y3piles()){
+  const parts=buttons.get(p.address+'-1').match(/left:([.\d]+)%;top:([.\d]+)%;width:([.\d]+)%;height:([.\d]+)%;.*rotate\(([-.\d]+)rad\)/);
+  const [,x,z,length,width,angle]=parts.map(Number);
+  near(x*w/100+x0,p.x);near(z*h/100+z0,p.z);
+  near(length*w/100,ui.Y3_LENGTH);near(width*h/100,ui.Y3_WIDTH);
+  near(angle,p.angle);
+  assert.ok(zoom*width/100*h/w>=44);
+ }
+ assert.doesNotMatch(ui.element('map').innerHTML,/ÁREA DE MANOBRA|road-name/);
+});
+test('ícone integrado à planta abre e fecha tela cheia com e sem suporte nativo',async()=>{
+ const stage=ui.element('yardPlanStage'),b=ui.element('yardFull');
+ const toggle=ui.uiActions.get('togglePlanFullscreen');
+ ui.open(createAtlas().read().db);
+ ui.element('yard3d').hidden=true;ui.element('yard').hidden=false;
+ assert.match(html,/<div id="yardPlanStage"[\s\S]*?id="yardFull" data-ui-click="togglePlanFullscreen"[^>]*>\s*<svg/);
+ for(const mode of ['ausente','negado','nativo']){
+  stage.requestFullscreen=mode==='ausente'?undefined:async()=>{
+   if(mode==='negado')throw Error('API indisponível');
+   ui.document.fullscreenElement=stage;
+  };
+  ui.document.exitFullscreen=async()=>{ui.document.fullscreenElement=null};
+  await toggle();
+  assert.equal(ui.document.fullscreenElement,mode==='nativo'?stage:null);
+  assert.ok(ui.planExpanded());assert.equal(b['aria-pressed'],'true');
+  assert.ok(ui.document.body.classList.contains('plan-immersive'));
+  await toggle();
+  assert.equal(ui.document.fullscreenElement,null);
+  assert.ok(!ui.planExpanded());assert.equal(b['aria-pressed'],'false');
+  assert.ok(!ui.document.body.classList.contains('plan-immersive'));
+ }
+});
+test('a miniatura leva às 77 pilhas em telas estreitas e conserva o setor na troca de nível',()=>{
+ ui.open(createAtlas().read().db);
+ const map=ui.element('map'),[,,w,h]=ui.PLAN_BOUNDS;
+ const expanded=()=>map.classList.contains('enlarged');
+ const width=()=>expanded()?3040:1100;
+ const nodes=ui.PLAN_PILES.map(p=>({dataset:{pos:p.address+'-1'}}));
+ const floor={
+  querySelectorAll(){return nodes},
+  getBoundingClientRect(){return {left:-map.scrollLeft,top:-map.scrollTop,width:width(),height:width()*h/w}}
+ };
+ const visible=p=>{
+  const {x,y}=ui.planPoint(p),cx=x*width()-map.scrollLeft,cy=y*width()*h/w-map.scrollTop;
+  assert.ok(cx>=22&&cy>=22&&cx<=map.clientWidth-22&&cy<=map.clientHeight-22,p.address);
+ };
+ let left=0,top=0;
+ Object.defineProperties(map,{
+  scrollWidth:{get:width},
+  scrollLeft:{get:()=>left,set:x=>{left=Math.max(0,Math.min(width()-map.clientWidth,x))}},
+  scrollTop:{get:()=>top,set:y=>{top=Math.max(0,Math.min(width()*h/w-map.clientHeight,y))}}
+ });
+ map.getBoundingClientRect=()=>({left:0,top:0});
+ map.querySelectorAll=()=>[floor];map.querySelector=()=>floor;
+ for(const [vw,vh] of [[264,380],[390,550],[780,250]]){
+  map.clientWidth=vw;map.clientHeight=vh;
+  mapButtons({level:'1'});
+  for(const p of ui.PLAN_PILES){
+   ui.zoomPlan(ui.planPoint(p));assert.ok(expanded());visible(p);
+  }
+  const b=ui.PLAN_PILES.find(p=>p.address==='B-24');
+  ui.zoomPlan(ui.planPoint(b));mapButtons({level:'2'});visible(b);
+  assert.ok(!ui.element('yardNavigator').hidden);
+  ui.zoomPlan();assert.ok(!expanded());
+ }
+ map.clientWidth=0;
 });
